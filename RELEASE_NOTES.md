@@ -1,13 +1,13 @@
-# IC-RADIO v0.16.0
+# IC-RADIO v0.17.0
 
 Windows console for local USB CI-V and remote LAN control of the Icom IC-7300 and IC-7300MK2.
 
 ## Highlights
 
-- Versioned portable builds check GitHub Releases at startup. Use **CFG > Check for Updates** to view release notes and install an available update.
-- The updater verifies the ZIP against its SHA-256 file. Client and server settings in AppData are preserved.
-- Band selection and RF coverage now follow VFO A and VFO B independently.
+- Display the live RF spectrum during TX when the radio supplies TX sweep data over CI-V, alongside the power, SWR and ALC meters.
+- Keep RX and TX sweeps separate and restore the radio's previous scope mode after transmission.
+- Refine the noise floor response, RF display controls, and DX Cluster time labels.
 
 ## Download
 
-Extract `IC-RADIO-Windows-x64-v0.16.0.zip` and run `ic-radio.exe`. Older copies need this first update manually. Keep the `runtime` folder and the updater beside the client. For remote operation, run `ic-radio-server.exe` on the PC connected to the radio.
+Extract `IC-RADIO-Windows-x64-v0.17.0.zip` and run `ic-radio.exe`. Keep the `runtime` folder and updater alongside the executables. From v0.16.0, use **CFG > Check for Updates**.

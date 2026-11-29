@@ -57,9 +57,9 @@ func (z *rfVerticalZoom) limitsDB() (bottom, top float32) {
 }
 
 var zoomControls = [...]rl.Rectangle{
-	{X: 1064, Y: 240, Width: 36, Height: 36},
-	{X: 1105, Y: 240, Width: 71, Height: 36},
-	{X: 1181, Y: 240, Width: 36, Height: 36},
+	{X: 1100, Y: 251, Width: 27, Height: 27},
+	{X: 1131, Y: 251, Width: 55, Height: 27},
+	{X: 1190, Y: 251, Width: 27, Height: 27},
 }
 
 func (z *rfVerticalZoom) update(mouse rl.Vector2) bool {
@@ -80,10 +80,10 @@ func (z *rfVerticalZoom) update(mouse rl.Vector2) bool {
 }
 
 func (z *rfVerticalZoom) draw() {
-	drawConsoleText(semiboldFont, "ZOOM Y", rl.NewRectangle(983, 240, 78, 36), 17, color.muted)
-	drawConsoleButton(zoomControls[0], "-", false, false)
-	drawRFOption(zoomControls[1], fmt.Sprintf("x%.1f", z.factor()), z.index != 0)
-	drawConsoleButton(zoomControls[2], "+", false, false)
+	drawConsoleText(semiboldFont, "ZOOM Y", rl.NewRectangle(1100, 233, 117, 17), 14, color.muted)
+	drawConsoleButtonSize(zoomControls[0], "-", false, false, 17)
+	drawRFOptionSize(zoomControls[1], fmt.Sprintf("x%.1f", z.factor()), z.index != 0, 17)
+	drawConsoleButtonSize(zoomControls[2], "+", false, false, 17)
 }
 
 func (z *rfVerticalZoom) drawGrid(graph rl.Rectangle) {

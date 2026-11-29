@@ -20,6 +20,7 @@ const (
 	spotLifetime          = 10 * time.Minute
 	clusterLabelHeight    = 20
 	clusterWaterfallInset = 5
+	clusterTimeScaleWidth = 66
 )
 
 type clusterSpotKey struct {
@@ -285,7 +286,7 @@ func (r *radioPanel) layoutClusterLabels(state civ.State, now time.Time) []clust
 			width += 25
 		}
 		width = max(width, 40)
-		left := max(wf.X, min(x-width/2, wf.X+wf.Width-width))
+		left := max(wf.X, min(x-width/2, wf.X+wf.Width-clusterTimeScaleWidth-width))
 		rect := rl.NewRectangle(left, clusterAgeY(wf, now.Sub(spot.At)), width, clusterLabelHeight)
 		labels = addClusterLabel(labels, rect, spot)
 	}
@@ -305,10 +306,13 @@ func addClusterLabel(labels []clusterLabel, rect rl.Rectangle, spot dxcluster.Sp
 }
 
 func drawClusterTimeScale(wf rl.Rectangle) {
+	right := wf.X + wf.Width
 	for _, minute := range [...]int{0, 5, 10} {
 		y := clusterAgeY(wf, time.Duration(minute)*time.Minute) + clusterLabelHeight/2
-		rl.DrawLineEx(rl.NewVector2(wf.X-7, y), rl.NewVector2(wf.X, y), 1, color.muted)
-		drawConsoleText(semiboldFont, fmt.Sprintf("%d min", minute), rl.NewRectangle(wf.X-64, y-9, 54, 18), 14, color.muted)
+		label := rl.NewRectangle(right-62, y-9, 52, 18)
+		rl.DrawRectangleRounded(label, .25, 6, color.panel2)
+		rl.DrawLineEx(rl.NewVector2(right-8, y), rl.NewVector2(right-1, y), 1, color.muted)
+		drawConsoleText(semiboldFont, fmt.Sprintf("%d min", minute), label, 14, color.text)
 	}
 }
 

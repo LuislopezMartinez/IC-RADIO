@@ -117,10 +117,11 @@ func txScalePoint(center rl.Vector2, radius float32, fraction float64) rl.Vector
 }
 
 func drawTXGauge(rect rl.Rectangle, reading txReading, position float64) {
+	scale := rect.Height / 292
 	drawConsolePanel(rect, consoleEdge)
-	drawConsoleText(semiboldFont, reading.label, rl.NewRectangle(rect.X+10, rect.Y+3, rect.Width-20, 30), 32, color.text)
-	center := rl.NewVector2(rect.X+rect.Width/2, rect.Y+217)
-	const radius = 151
+	drawConsoleText(semiboldFont, reading.label, rl.NewRectangle(rect.X+10, rect.Y+3, rect.Width-20, 30*scale), 32*scale, color.text)
+	center := rl.NewVector2(rect.X+rect.Width/2, rect.Y+217*scale)
+	radius := 151 * scale
 	rl.DrawRing(center, radius-9, radius, 213, 327, 64, rl.NewColor(47, 47, 52, 255))
 	if reading.code == 0x12 {
 		rl.DrawRing(center, radius-9, radius, 213, 241.5, 16, swrZoneColors[0])
@@ -147,7 +148,7 @@ func drawTXGauge(rect rl.Rectangle, reading txReading, position float64) {
 		rl.DrawLineEx(in, out, 1.1, color.text)
 		if major {
 			label := txScalePoint(center, radius+21, position)
-			drawConsoleText(semiboldFont, ticks[i/5], rl.NewRectangle(label.X-38, label.Y-10, 76, 20), 17, color.text)
+			drawConsoleText(semiboldFont, ticks[i/5], rl.NewRectangle(label.X-38, label.Y-10, 76, 20), 17*scale, color.text)
 		}
 	}
 	if reading.available {
@@ -155,8 +156,8 @@ func drawTXGauge(rect rl.Rectangle, reading txReading, position float64) {
 		rl.DrawLineEx(center, tip, 3, rl.NewColor(246, 246, 247, 255))
 		rl.DrawCircleV(center, 8, rl.NewColor(184, 184, 190, 255))
 	}
-	rl.DrawLineEx(rl.NewVector2(rect.X+36, center.Y+17), rl.NewVector2(rect.X+rect.Width-36, center.Y+17), 1, consoleEdge)
-	drawConsoleText(displayFont, reading.text(), rl.NewRectangle(rect.X+15, center.Y+20, rect.Width-30, 49), 48, color.text)
+	rl.DrawLineEx(rl.NewVector2(rect.X+36, center.Y+17*scale), rl.NewVector2(rect.X+rect.Width-36, center.Y+17*scale), 1, consoleEdge)
+	drawConsoleText(displayFont, reading.text(), rl.NewRectangle(rect.X+15, center.Y+20*scale, rect.Width-30, 49*scale), 48*scale, color.text)
 }
 
 func txSegmentColor(reading txReading, index, count int) rl.Color {
@@ -168,51 +169,30 @@ func txSegmentColor(reading txReading, index, count int) rl.Color {
 	return rl.ColorLerp(background, color.signal, float32(fill))
 }
 
-func drawTXReadout(rect rl.Rectangle, reading txReading, ticks []string) {
-	drawText(reading.label, int32(rect.X+19), int32(rect.Y+12), 25, color.text)
-	drawConsoleText(displayFont, reading.text(), rl.NewRectangle(rect.X+148, rect.Y+4, rect.Width-165, 51), 42, color.text)
-	const segments = 25
-	x, y, w := rect.X+20, rect.Y+65, rect.Width-40
+func drawTXReadout(rect rl.Rectangle, reading txReading) {
+	drawText(reading.label, int32(rect.X), int32(rect.Y+4), 18, color.muted)
+	drawConsoleText(displayFont, reading.text(), rl.NewRectangle(rect.X+57, rect.Y, rect.Width-57, 30), 26, color.text)
+	const segments = 20
+	x, y, w := rect.X, rect.Y+33, rect.Width
 	for i := 0; i < segments; i++ {
 		shade := txSegmentColor(reading, i, segments)
-		rl.DrawRectangleRec(rl.NewRectangle(x+float32(i)*w/segments, y, w/segments-2, 15), shade)
-	}
-	rl.DrawLineEx(rl.NewVector2(x, y+21), rl.NewVector2(x+w, y+21), 1, color.muted)
-	for i, label := range ticks {
-		p := x + float32(i)*w/float32(len(ticks)-1)
-		rl.DrawLineEx(rl.NewVector2(p, y+21), rl.NewVector2(p, y+27), 1, color.muted)
-		drawConsoleText(semiboldFont, label, rl.NewRectangle(p-20, y+29, 40, 20), 15, color.muted)
+		rl.DrawRectangleRec(rl.NewRectangle(x+float32(i)*w/segments, y, w/segments-2, 6), shade)
 	}
 }
 
-func drawTXTelemetry(readings [6]txReading, positions [6]float64) {
-	drawConsolePanel(rl.NewRectangle(7, 225, 1586, 533), consoleEdge)
-	drawText("TRANSMISIÓN", 28, 243, 30, color.text)
-
+func (r *radioPanel) drawTXTelemetry(readings [6]txReading, state civ.State, online bool, now time.Time) {
+	r.txSpectrum.draw(state, online, now)
+	waterfall := rfWaterfall()
+	const gap, auxiliaryWidth = 10, 334
+	gaugeWidth := (waterfall.Width - auxiliaryWidth - 3*gap) / 3
 	for i := range 3 {
-		r := rl.NewRectangle(25+float32(i)*520, 291, 509, 292)
-		drawTXGauge(r, readings[i], positions[i])
+		rect := rl.NewRectangle(waterfall.X+float32(i)*(gaugeWidth+gap), waterfall.Y, gaugeWidth, waterfall.Height)
+		drawTXGauge(rect, readings[i], r.txMeters.position[i])
 	}
-	drawConsolePanel(rl.NewRectangle(25, 596, 1549, 145), consoleEdge)
-	for i, ticks := range [][]string{{"0", "4", "8", "12", "16 V"}, {"0", "5", "10", "15", "20", "25 A"}, {"0", "5", "10", "15", "20", "25", "30 dB"}} {
-		r := rl.NewRectangle(31+float32(i)*516, 603, 506, 133)
-		if i > 0 {
-			rl.DrawLine(int32(r.X-6), 610, int32(r.X-6), 727, consoleEdge)
-		}
-		drawTXReadout(r, readings[i+3], ticks)
-	}
-}
-
-func drawTXHeaderPower(reading txReading) {
-	drawConsoleText(semiboldFont, "Po", rl.NewRectangle(1040, 127, 83, 46), 29, color.text)
-	const x, y, width, segments = 1140, 143, 417, 32
-	for i := range segments {
-		shade := txSegmentColor(reading, i, segments)
-		rl.DrawRectangle(x+int32(i)*width/segments, y, width/segments-2, 22, shade)
-	}
-	for i, label := range []string{"0", "25", "50", "75", "100 %"} {
-		p := x + int32(i)*width/4
-		rl.DrawLine(p, 131, p, 140, color.muted)
-		drawConsoleText(semiboldFont, label, rl.NewRectangle(float32(p-31), 106, 62, 24), 16, color.text)
+	aux := rl.NewRectangle(waterfall.X+waterfall.Width-auxiliaryWidth, waterfall.Y, auxiliaryWidth, waterfall.Height)
+	drawConsolePanel(aux, consoleEdge)
+	for i := range 3 {
+		rect := rl.NewRectangle(aux.X+18, aux.Y+10+float32(i)*53, aux.Width-36, 44)
+		drawTXReadout(rect, readings[i+3])
 	}
 }

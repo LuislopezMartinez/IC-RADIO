@@ -157,6 +157,44 @@ func TestIC7300ScopeReassembly(t *testing.T) {
 	}
 }
 
+func TestTXSweepDoesNotReplaceRXSweep(t *testing.T) {
+	s := &Session{address: 0x94}
+	var a assembler
+	now := time.Now()
+	receive := func(data ...byte) {
+		now = now.Add(time.Millisecond)
+		s.receive(append([]byte{0xe0, 0x94}, data...), &a, now)
+	}
+	header := []byte{0x27, 0, 0, 1, 0x11, 0, 0, 0x50, 0x10, 0x07, 0, 0, 0x50, 0x02, 0, 0, 0}
+	finish := func(level byte) {
+		for _, part := range []byte{2, 3, 4, 5, 6, 7, 8, 9, 0x10, 0x11} {
+			size := 50
+			if part == 0x11 {
+				size = 25
+			}
+			receive(append([]byte{0x27, 0, 0, part, 0x11}, bytes.Repeat([]byte{level}, size)...)...)
+		}
+	}
+	receive(header...)
+	finish(20)
+	receive(header...)
+	receive(0x1c, 0, 1)
+	finish(30)
+	if state := s.Snapshot(); !state.TXSweep.At.IsZero() || state.Sweep.Levels[0] != 20 {
+		t.Fatal("a sweep spanning the RX to TX transition was published")
+	}
+	receive(0x27, 0x1b, 1)
+	receive(header...)
+	finish(40)
+	if state := s.Snapshot(); !state.ScopeDuringTX || state.TXSweep.Levels[0] != 40 || state.Sweep.Levels[0] != 20 {
+		t.Fatal("RX and TX sweeps were not kept separate")
+	}
+	receive(0x1c, 0, 0)
+	if !s.Snapshot().TXSweep.At.IsZero() {
+		t.Fatal("TX sweep remained visible after returning to RX")
+	}
+}
+
 func TestTuneEncodesFrequency(t *testing.T) {
 	s := &Session{requests: make(chan []byte, 1)}
 	if !s.Tune(7105000) || !bytes.Equal(<-s.requests, []byte{5, 0, 0x50, 0x10, 7, 0}) {

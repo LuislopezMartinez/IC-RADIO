@@ -31,6 +31,7 @@ var radioMeters = [...]struct {
 
 type radioPanel struct {
 	txMeters                              txMeterDisplay
+	txSpectrum                            txSpectrumTrace
 	initialVFOPending                     bool
 	initialVFOAttempt, initialVFOBaseline time.Time
 	output                                outputControls
@@ -128,9 +129,10 @@ func stepRect() rl.Rectangle      { return rl.NewRectangle(337, 158, 82, 34) }
 func modeOption(index int) rl.Rectangle {
 	return rl.NewRectangle(28+float32(index%3)*108, 212+float32(index/3)*42, 101, 37)
 }
-func spanRect() rl.Rectangle { return rl.NewRectangle(1390, 240, 189, 36) }
-func peakRect() rl.Rectangle { return rl.NewRectangle(1280, 240, 88, 36) }
-func rfGraph() rl.Rectangle  { return rl.NewRectangle(99, 295, 1480, 226) }
+func spanRect() rl.Rectangle      { return rl.NewRectangle(1390, 240, 189, 36) }
+func peakRect() rl.Rectangle      { return rl.NewRectangle(1280, 240, 88, 36) }
+func scopeModeRect() rl.Rectangle { return rl.NewRectangle(988, 240, 102, 36) }
+func rfGraph() rl.Rectangle       { return rl.NewRectangle(99, 295, 1480, 226) }
 func rfWaterfall() rl.Rectangle {
 	graph := rfGraph()
 	return rl.NewRectangle(graph.X, 574, graph.Width, 173)
@@ -642,6 +644,15 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 	if r.zoom.update(mouse) {
 		return
 	}
+	if clicked(mouse, scopeModeRect()) {
+		if canAdjustFilter && !state.ScopeModeAt.IsZero() && state.ScopeMode <= 3 {
+			next := [...]byte{3, 0, 1, 2}
+			if !r.session.SetScopeMode(next[state.ScopeMode]) {
+				a.message = "CI-V busy. Try again."
+			}
+		}
+		return
+	}
 	if a.updateNoiseControl(mouse) {
 		return
 	}
@@ -816,14 +827,28 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
 	drawAccentControl(stepRect(), fmt.Sprintf("%d Hz", step), color.amber, r.digitStep != 0)
 	r.drawSplitTuning(state, online, transmitting, mouse)
+	a.drawRadioMeter(state, online)
 	if transmitting {
 		now := time.Now()
 		readings := r.txMeters.update(txReadings(state, online, now), state.TXSince, now)
-		drawTXHeaderPower(readings[0])
-		drawTXTelemetry(readings, r.txMeters.position)
+		r.drawRFControls(state, online)
+		a.drawBandButton(state, online)
+		noise := r.noiseThreshold
+		noise.enabled = false
+		noise.draw()
+		r.drawTXTelemetry(readings, state, online, now)
+		if liveTXSweep(state, online, now) {
+			sweep := state.TXSweep
+			drawConsoleButton(spanRect(), fmt.Sprintf("SPAN  ±%.1f kHz", float64(sweep.High-sweep.Low)/2000), false, true)
+			a.drawBandCoverage(rfGraph(), rfWaterfall(), sweep, state, r.lastTXHz, 0, false)
+		} else {
+			bar := rfBandBar(rfGraph(), rfWaterfall())
+			rl.DrawRectangleRec(bar, color.panel2)
+			rl.DrawRectangleLinesEx(bar, 1, consoleEdge)
+		}
 	} else {
 		r.txMeters = txMeterDisplay{}
-		a.drawRadioMeter(state, online)
+		r.txSpectrum = txSpectrumTrace{}
 		a.drawRF(state, peaks, online, mouse)
 		a.drawBandButton(state, online)
 		r.drawFilterMenu(state)
@@ -928,8 +953,7 @@ func (a *app) drawRadioMeter(state civ.State, online bool) {
 	}
 }
 
-func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mouse rl.Vector2) {
-	r := &a.radio
+func (r *radioPanel) drawRFControls(state civ.State, online bool) {
 	drawCutPanel(rl.NewRectangle(7, 225, 1586, 533), 11, color.panel, rl.NewColor(120, 29, 42, 255), 1.5)
 	r.swr.drawButtons()
 	drawRFOption(peakRect(), "PEAK", r.showPeak)
@@ -937,11 +961,21 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 	r.receiver.draw(state, online)
 	r.cluster.drawButtons()
 	r.zoom.draw()
-	r.noiseThreshold.draw()
+	mode := "SCOPE MODE"
+	if online && !state.ScopeModeAt.IsZero() && state.ScopeMode <= 3 {
+		mode = [...]string{"CENTER", "FIX", "SCROLL-C", "SCROLL-F"}[state.ScopeMode]
+	}
+	drawConsoleButtonSize(scopeModeRect(), mode, false, false, 16)
 	drawConsoleButton(spanRect(), "SPAN", false, true)
 	for _, x := range []int32{152, 540, 668, 980} {
 		rl.DrawLine(x, 241, x, 275, consoleEdge)
 	}
+}
+
+func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mouse rl.Vector2) {
+	r := &a.radio
+	r.drawRFControls(state, online)
+	r.noiseThreshold.draw()
 	graph, waterfall := rfGraph(), rfWaterfall()
 	sweep := state.Sweep
 	valid := online && time.Since(sweep.At) < 2*time.Second && sweep.Low < sweep.High
@@ -985,7 +1019,9 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 	}
 	drawConsoleButton(spanRect(), span, false, true)
 	if time.Since(state.ScopeRefAt) < 3*time.Second {
-		drawText(fmt.Sprintf("REF %+.1f dB", state.ScopeRefDB), 238, 278, 13, color.muted)
+		button := spanRect()
+		label := rl.NewRectangle(button.X, button.Y+button.Height, button.Width, graph.Y-button.Y-button.Height)
+		drawConsoleText(semiboldFont, fmt.Sprintf("REF %+.1f dB", state.ScopeRefDB), label, 13, color.muted)
 	}
 	r.envelope.update(sweep, peaks, time.Now())
 	clipped := false

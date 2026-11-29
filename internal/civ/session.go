@@ -49,6 +49,11 @@ type State struct {
 	Meters                 [23]int
 	MeterAt                [23]time.Time
 	Sweep                  Sweep
+	TXSweep                Sweep
+	ScopeDuringTX          bool
+	ScopeDuringTXAt        time.Time
+	ScopeMode              byte
+	ScopeModeAt            time.Time
 	ScopeRefDB             float32
 	ScopeRefAt             time.Time
 	LastReply              time.Time
@@ -217,7 +222,11 @@ func (s *Session) SetSpan(halfWidth int64) bool {
 }
 
 func (s *Session) SetScopeCenter() bool {
-	return s.command(0x27, 0x14, 0, 0)
+	return s.SetScopeMode(0)
+}
+
+func (s *Session) SetScopeMode(mode byte) bool {
+	return mode <= 3 && s.command(0x27, 0x14, 0, mode)
 }
 
 func (s *Session) SetRXControl(control RXControl, value byte) bool {
@@ -292,6 +301,7 @@ func (s *Session) run(port Port) {
 	defer close(s.done)
 	var parser decoder
 	var scope assembler
+	var txScope txScopeMode
 	var sentAt, enableAt time.Time
 	var outstanding, readback []byte
 	var answered bool
@@ -303,6 +313,9 @@ func (s *Session) run(port Port) {
 	for {
 		select {
 		case <-s.stop:
+			if txScope.changed {
+				s.write(port, 0x27, 0x14, 0, txScope.previous)
+			}
 			if !enableAt.IsZero() {
 				s.write(port, 0x27, 0x11, 0)
 			}
@@ -319,6 +332,7 @@ func (s *Session) run(port Port) {
 			case !offAck.IsZero() && now.Sub(offAck) >= time.Second && now.Sub(state.LastReply) >= time.Second:
 				s.finishPower(true, "")
 				scope = assembler{}
+				txScope = txScopeMode{}
 				enableAt, enableOutput, readback = time.Time{}, false, nil
 				powerSent, offAck = time.Time{}, time.Time{}
 			case now.Sub(powerSent) >= 5*time.Second:
@@ -367,6 +381,9 @@ func (s *Session) run(port Port) {
 					poweringOn, powerSent = true, now
 					probeUntil, readback = time.Time{}, nil
 				}
+			}
+			if cmd == nil && live && !state.PowerPending && !state.PoweredOff && !s.swrMeter.Load() {
+				cmd = txScope.command(state, now)
 			}
 			if cmd == nil {
 				switch {
@@ -457,6 +474,8 @@ const (
 	pollPBT1
 	pollPBT2
 	pollScopeRef
+	pollScopeDuringTX
+	pollScopeMode
 )
 
 // Interleave receiver controls with frequency, TX status and meter reads.
@@ -466,7 +485,7 @@ var pollPlan = [...]pollKind{
 	pollFrequency, pollMeter, pollRX, pollMode,
 	pollFrequency, pollRX, pollTX, pollMeter,
 	pollFrequency, pollPower, pollTuner, pollMeter, pollSplit, pollOffset, pollFrequency, pollRIT, pollDeltaTX, pollTX, pollOtherVFO,
-	pollFrequency, pollFilterMode, pollFilterWidth, pollRX, pollPBT1, pollPBT2, pollScopeRef,
+	pollFrequency, pollFilterMode, pollFilterWidth, pollRX, pollPBT1, pollPBT2, pollScopeRef, pollScopeDuringTX, pollScopeMode,
 }
 
 func readyForCommand(elapsed time.Duration, answered bool) bool {
@@ -475,6 +494,10 @@ func readyForCommand(elapsed time.Duration, answered bool) bool {
 
 func commandReadback(command []byte) []byte {
 	switch command[0] {
+	case 0x27:
+		if len(command) == 4 && command[1] == 0x14 {
+			return command[:3]
+		}
 	case 5, 7:
 		return []byte{3}
 	case 6:
@@ -550,6 +573,10 @@ func (s *Session) pollCommand(kind pollKind, transmitting bool) []byte {
 	switch kind {
 	case pollScopeRef:
 		return []byte{0x27, 0x19, 0}
+	case pollScopeDuringTX:
+		return []byte{0x27, 0x1b}
+	case pollScopeMode:
+		return []byte{0x27, 0x14, 0}
 	case pollFilterMode:
 		return []byte{0x26, 0}
 	case pollFilterWidth:
@@ -651,8 +678,12 @@ func (s *Session) receive(frame []byte, scope *assembler, now time.Time) {
 		switch {
 		case data[1] == 0 && data[2] <= 1:
 			transmitting := data[2] == 1
-			if transmitting && !state.TX {
-				state.TXSince = now
+			if transmitting != state.TX {
+				*scope = assembler{}
+				state.TXSweep = Sweep{}
+				if transmitting {
+					state.TXSince = now
+				}
 			}
 			state.TX, state.TXKnown, state.TXAt = transmitting, true, now
 		case data[1] == 1 && data[2] <= 2:
@@ -709,6 +740,14 @@ func (s *Session) receive(frame []byte, scope *assembler, now time.Time) {
 		}
 		state.Meters[data[1]], state.MeterAt[data[1]] = int(level), now
 	case 0x27:
+		if len(data) == 4 && data[1] == 0x14 && data[2] == 0 && data[3] <= 3 {
+			state.ScopeMode, state.ScopeModeAt = data[3], now
+			break
+		}
+		if len(data) == 3 && data[1] == 0x1b && data[2] <= 1 {
+			state.ScopeDuringTX, state.ScopeDuringTXAt = data[2] == 1, now
+			break
+		}
 		if len(data) >= 2 && data[1] == 0x19 {
 			if ref, ok := decodeScopeRef(data[2:]); ok {
 				state.ScopeRefDB, state.ScopeRefAt = ref, now
@@ -719,6 +758,13 @@ func (s *Session) receive(frame []byte, scope *assembler, now time.Time) {
 			return
 		}
 		if sweep, ok := scope.add(data[2:], now); ok {
+			if sweep.Low < sweep.High {
+				state.ScopeMode, state.ScopeModeAt = sweep.Mode, now
+			}
+			if state.TX {
+				state.TXSweep = sweep
+				break
+			}
 			if sweep.Low != state.Sweep.Low || sweep.High != state.Sweep.High {
 				s.peaks = [Samples]byte{}
 			}

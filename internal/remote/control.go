@@ -29,6 +29,7 @@ type Radio interface {
 	SetFilterWidth(int) bool
 	SetSpan(int64) bool
 	SetScopeCenter() bool
+	SetScopeMode(byte) bool
 	SelectMeter(byte)
 	SelectVFO(byte) bool
 	EqualizeVFO() bool
@@ -157,6 +158,8 @@ func (cmd request) apply(r Radio) bool {
 		return value >= 2500 && value <= 500000 && r.SetSpan(value)
 	case "scope-center":
 		return r.SetScopeCenter()
+	case "scope-mode":
+		return value >= 0 && value <= 3 && r.SetScopeMode(byte(value))
 	case "meter":
 		if value < 0 || value > 0x16 {
 			return false
@@ -345,6 +348,9 @@ func (c *Client) Tune(hz int64) bool      { return c.send(request{Action: "tune"
 func (c *Client) SetMode(mode byte) bool  { return c.send(request{Action: "mode", Value: int64(mode)}) }
 func (c *Client) SetSpan(span int64) bool { return c.send(request{Action: "span", Value: span}) }
 func (c *Client) SetScopeCenter() bool    { return c.send(request{Action: "scope-center"}) }
+func (c *Client) SetScopeMode(mode byte) bool {
+	return mode <= 3 && c.send(request{Action: "scope-mode", Value: int64(mode)})
+}
 func (c *Client) SelectMeter(meter byte) {
 	c.mu.Lock()
 	c.meter = meter

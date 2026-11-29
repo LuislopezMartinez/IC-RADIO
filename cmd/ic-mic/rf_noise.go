@@ -79,8 +79,8 @@ func (n rfNoiseThreshold) displayLevel(level float32) float32 {
 	if !n.enabled || level >= threshold || level <= 0 {
 		return level
 	}
-	below := 1 - level/threshold
-	return level * (1 - .75*below*below)
+	fraction := level / threshold
+	return level * fraction * fraction
 }
 
 func rfNoiseControls() (button, slider rl.Rectangle) {

@@ -49,8 +49,11 @@ func TestRFNoiseThreshold(t *testing.T) {
 		t.Fatal("noise threshold should start disabled at −70 dB")
 	}
 	noise.enabled = true
-	if got := noise.displayLevel(10); got <= 0 || got >= 10 {
-		t.Fatalf("signal below the threshold should be attenuated, got %v", got)
+	if got := noise.displayLevel(10); got != 2.5 {
+		t.Fatalf("a −75 dB signal with a −70 dB threshold should display at −78.75 dB, got level %v", got)
+	}
+	if got := noise.displayLevel(18); got < 14.57 || got > 14.59 {
+		t.Fatalf("a −71 dB signal just below the threshold should still be attenuated, got level %v", got)
 	}
 	for _, level := range []float32{20, 21, 160} {
 		if got := noise.displayLevel(level); got != level {
