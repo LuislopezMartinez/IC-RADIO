@@ -2,7 +2,7 @@
 
 IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and PTT over RTS or DTR. Local mode connects directly over USB. Remote mode uses the included server on the same PC or over the local network.
 
-![IC-RADIO Operation view showing the amber BAND selector and the CLUSTER and ZONA controls](assets/screenshots/ic-radio-interface.png)
+![IC-RADIO Operation view showing the NOISE FLOOR slider and redesigned VFO controls](assets/screenshots/ic-radio-interface.png)
 
 ![IC-RADIO Audio view showing TX routing, meters, and filters](assets/screenshots/ic-radio-audio.jpg)
 
@@ -83,6 +83,8 @@ Open **CFG** to select the radio's USB COM port and the RTS or DTR line used for
 In **Operación**, use **RF POWER** to adjust the radio's output setting over CI-V. **TUNER** toggles the internal tuner and **TUNE** starts a tuning cycle. In **CFG**, **VFO INICIAL** lets you choose A, B, or manual selection when connecting.
 
 Use **RF GAIN**, **AF GAIN**, **SQL**, and **AGC** in Operación to adjust the receiver over CI-V. The **A=B** control asks for confirmation before sending the command to the radio. Band edge indicators mark the selected band on the RF display. Open **P.AMP / ATT** to select the preamp, attenuator, or off.
+
+Use **NOISE FLOOR** in Operación to attenuate levels below a visual threshold on the RF trace and peak trace. The slider runs from −80 to −50 dB. IC-RADIO remembers the enabled state and threshold separately for each band and VFO. This is a display adjustment.
 
 ### DX Cluster
 

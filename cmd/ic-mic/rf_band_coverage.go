@@ -37,10 +37,14 @@ func rfFrequencyX(graph rl.Rectangle, sweep civ.Sweep, hz int64) float32 {
 	return graph.X + float32(float64(hz-sweep.Low)/float64(sweep.High-sweep.Low))*graph.Width
 }
 
-func (a *app) drawBandCoverage(graph, waterfall rl.Rectangle, sweep civ.Sweep, frequency, tuned, cursor int64, exact bool) {
+func rfBandBar(graph, waterfall rl.Rectangle) rl.Rectangle {
 	const height = 32
 	gap := waterfall.Y - graph.Y - graph.Height
-	bar := rl.NewRectangle(graph.X, graph.Y+graph.Height+(gap-height)/2, graph.Width, height)
+	return rl.NewRectangle(graph.X, graph.Y+graph.Height+(gap-height)/2, graph.Width, height)
+}
+
+func (a *app) drawBandCoverage(graph, waterfall rl.Rectangle, sweep civ.Sweep, frequency, tuned, cursor int64, exact bool) {
+	bar := rfBandBar(graph, waterfall)
 	outside := rl.NewColor(32, 32, 36, 255)
 	inside := rl.NewColor(204, 205, 208, 255)
 	rl.DrawRectangleRec(bar, outside)

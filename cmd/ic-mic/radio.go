@@ -53,6 +53,8 @@ type radioPanel struct {
 	wheel                                 wheelTuning
 	showPeak                              bool
 	zoom                                  rfVerticalZoom
+	noiseThreshold                        rfNoiseThreshold
+	noiseKey                              rfNoiseKey
 	input                                 string
 	editing, modeMenu, cancelled          bool
 	editTX                                bool
@@ -97,6 +99,7 @@ func (r *radioPanel) cancelInput() {
 	r.ifFilter = radioFilterPanel{}
 	r.bands = bandSelector{}
 	r.output.dragging = false
+	r.noiseThreshold.dragging = false
 }
 
 func (r *radioPanel) snapshot() (civ.State, bool) {
@@ -120,10 +123,10 @@ func audioDeviceRect(index int) rl.Rectangle {
 	return rl.NewRectangle(855, 92, 715, 64)
 }
 func frequencyRect() rl.Rectangle { return rxDial }
-func modeRect() rl.Rectangle      { return rl.NewRectangle(139, 118, 144, 54) }
-func stepRect() rl.Rectangle      { return rl.NewRectangle(369, 148, 64, 35) }
+func modeRect() rl.Rectangle      { return rl.NewRectangle(28, 132, 159, 39) }
+func stepRect() rl.Rectangle      { return rl.NewRectangle(337, 158, 82, 34) }
 func modeOption(index int) rl.Rectangle {
-	return rl.NewRectangle(44+float32(index%3)*108, 187+float32(index/3)*42, 101, 37)
+	return rl.NewRectangle(28+float32(index%3)*108, 212+float32(index/3)*42, 101, 37)
 }
 func spanRect() rl.Rectangle { return rl.NewRectangle(1390, 240, 189, 36) }
 func peakRect() rl.Rectangle { return rl.NewRectangle(1280, 240, 88, 36) }
@@ -527,6 +530,7 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 		return
 	}
 	state, online := r.snapshot()
+	a.updateNoiseProfile(state, online)
 	canTune := online && state.TXKnown && !state.TX && !state.PowerPending
 	canAdjustFilter := canTune && !a.transmitting() && r.swr.cancel == nil
 	defer func() {
@@ -636,6 +640,9 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 		r.wheel = wheelTuning{}
 	}
 	if r.zoom.update(mouse) {
+		return
+	}
+	if a.updateNoiseControl(mouse) {
 		return
 	}
 	if clicked(mouse, peakRect()) {
@@ -752,10 +759,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 		state, peaks = r.session.TakeDisplaySnapshot()
 	}
 	online := time.Since(state.LastReply) < 2*time.Second && state.Error == ""
+	a.updateNoiseProfile(state, online)
 	drawConsolePanel(rl.NewRectangle(7, 79, 1586, 132), consoleEdge)
-	for _, x := range []int32{304, 537, 1028} {
-		rl.DrawLine(x, 99, x, 194, consoleEdge)
-	}
+	rl.DrawLine(1028, 99, 1028, 194, consoleEdge)
 	status, shade := "—", color.muted
 	if online && state.TXKnown {
 		status, shade = "RX", color.green
@@ -764,7 +770,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	if transmitting {
 		status, shade = "TX", color.red
 	}
-	statusRect := rl.NewRectangle(32, 119, 81, 52)
+	statusRect := rl.NewRectangle(28, 87, 81, 40)
 	drawConsolePanel(statusRect, shade)
 	if transmitting {
 		rl.DrawRectangleRounded(statusRect, .18, 8, rl.NewColor(108, 12, 22, 255))
@@ -774,21 +780,28 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 		drawCutPanel(statusRect, 7, color.green, color.green, 1)
 		shade = color.bg
 	}
-	drawConsoleText(displayFont, status, statusRect, 37, shade)
+	drawConsoleText(displayFont, status, statusRect, 29, shade)
 	mode := "MODO"
 	if online && state.ModeKnown && int(state.Mode) < len(radioModes) {
 		mode = radioModes[state.Mode]
 	}
-	drawConsoleButtonSize(modeRect(), mode, online, false, 30)
+	modeBox := modeRect()
+	drawAccentControl(modeBox, "", rl.NewColor(191, 69, 240, 255), online)
+	modeText := modeBox
 	if online {
-		rl.DrawTriangle(rl.NewVector2(255, 139), rl.NewVector2(261, 148), rl.NewVector2(267, 139), color.amber)
+		modeText.Width -= 20
+		x, y := modeBox.X+modeBox.Width-22, modeBox.Y+modeBox.Height/2
+		rl.DrawTriangle(rl.NewVector2(x-6, y-3), rl.NewVector2(x, y+6), rl.NewVector2(x+6, y-3), color.amber)
 	}
-	drawText("VFO", 324, 111, 17, color.muted)
+	drawConsoleText(semiboldFont, mode, modeText, 26, color.text)
+	drawCutPanel(rl.NewRectangle(207, 91, 326, 111), 17, rl.NewColor(9, 19, 24, 255), mix(consoleEdge, vfoAccent, .64), 2)
+	rl.DrawLineEx(rl.NewVector2(240, 147), rl.NewVector2(515, 147), 1.3, consoleEdge)
+	drawText("VFO", 240, 112, 19, vfoAccent)
 	if r.initialVFOPending {
 		state.VFOKnown = false
 	}
 	if online && !state.VFOKnown {
-		drawText("?", 358, 110, 17, color.amber)
+		drawText("?", 282, 112, 17, color.amber)
 	}
 	drawVFOButtons(state, online)
 	filterLabel := "FILTRO RX"
@@ -799,9 +812,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 		}
 	}
 	drawConsoleButton(filterButton, filterLabel, r.ifFilter.open, false)
-	drawText("PASO", 324, 155, 17, color.muted)
+	drawText("PASO", 240, 166, 19, color.amber)
 	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
-	drawConsoleButton(stepRect(), fmt.Sprintf("%d Hz", step), r.digitStep != 0, false)
+	drawAccentControl(stepRect(), fmt.Sprintf("%d Hz", step), color.amber, r.digitStep != 0)
 	r.drawSplitTuning(state, online, transmitting, mouse)
 	if transmitting {
 		now := time.Now()
@@ -924,6 +937,7 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 	r.receiver.draw(state, online)
 	r.cluster.drawButtons()
 	r.zoom.draw()
+	r.noiseThreshold.draw()
 	drawConsoleButton(spanRect(), "SPAN", false, true)
 	for _, x := range []int32{152, 540, 668, 980} {
 		rl.DrawLine(x, 241, x, 275, consoleEdge)
@@ -978,8 +992,8 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 	for i, sample := range r.envelope.levels {
 		x := graph.X + float32(i)*graph.Width/(civ.Samples-1)
 		// CI-V supplies the waveform drawn by the radio, including its REF setting.
-		level := r.zoom.displayLevel(sample)
-		peak := r.zoom.displayLevel(r.envelope.peakLevels[i])
+		level := r.zoom.displayLevel(r.noiseThreshold.displayLevel(sample))
+		peak := r.zoom.displayLevel(r.noiseThreshold.displayLevel(r.envelope.peakLevels[i]))
 		clipped = clipped || level > 160 || (r.showPeak && peak > 160)
 		y := graph.Y + graph.Height*(1-max(0, min(160, level))/160)
 		r.trace[i] = rl.NewVector2(x, y)

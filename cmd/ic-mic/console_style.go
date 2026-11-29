@@ -75,11 +75,24 @@ func drawConsoleButtonSize(r rl.Rectangle, label string, active, primary bool, s
 	drawConsoleText(semiboldFont, label, r, size, shade)
 }
 
+var vfoAccent = rl.NewColor(61, 207, 224, 255)
 var vfoLabels = [...]string{"A", "B", "A=B"}
 var vfoControls = [...]rl.Rectangle{
-	{X: 376, Y: 103, Width: 45, Height: 35},
-	{X: 423, Y: 103, Width: 45, Height: 35},
-	{X: 475, Y: 103, Width: 57, Height: 35},
+	{X: 310, Y: 102, Width: 53, Height: 35},
+	{X: 383, Y: 102, Width: 53, Height: 35},
+	{X: 455, Y: 102, Width: 59, Height: 35},
+}
+
+func drawAccentControl(rect rl.Rectangle, label string, accent rl.Color, active bool) {
+	fill, border := mix(color.bg, accent, .10), mix(consoleEdge, accent, .72)
+	if active {
+		fill, border = mix(color.bg, accent, .23), accent
+	}
+	rl.DrawRectangleRounded(rect, .22, 8, fill)
+	rl.DrawRectangleRoundedLinesEx(rect, .22, 8, 1.8, border)
+	if label != "" {
+		drawConsoleText(semiboldFont, label, rect, 19, color.text)
+	}
 }
 
 var rfControls = [...]struct {

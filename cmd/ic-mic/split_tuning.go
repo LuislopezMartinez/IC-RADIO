@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	splitButton = rl.NewRectangle(437, 148, 96, 35)
+	splitButton = rl.NewRectangle(441, 158, 78, 34)
 	rxDial      = rl.NewRectangle(546, 94, 334, 63)
 	txDial      = rl.NewRectangle(546, 161, 334, 36)
 	ritButton   = rl.NewRectangle(886, 94, 61, 39)
@@ -161,7 +161,7 @@ func drawTuningButton(rect rl.Rectangle, label string, available, active bool, s
 func (r *radioPanel) drawSplitTuning(state civ.State, online, transmitting bool, mouse rl.Vector2) {
 	now := time.Now()
 	t := state.Tuning
-	drawTuningButton(splitButton, "SPLIT", online && recentTuning(now, state.SplitAt), state.Split, color.amber)
+	drawAccentControl(splitButton, "SPLIT", vfoAccent, online && recentTuning(now, state.SplitAt) && state.Split)
 	drawTuningButton(ritButton, "RIT", online && recentTuning(now, t.RITAt), t.RIT, color.green)
 	ritActive := online && recentTuning(now, t.RITAt) && t.RIT
 	deltaActive := online && recentTuning(now, t.DeltaTXAt) && t.DeltaTX

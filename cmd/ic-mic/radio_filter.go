@@ -10,11 +10,11 @@ import (
 )
 
 var (
-	filterButton = rl.NewRectangle(139, 176, 144, 29)
-	filterMenu   = rl.NewRectangle(139, 211, 246, 117)
-	filterWidth  = rl.NewRectangle(194, 266, 136, 38)
-	filterMinus  = rl.NewRectangle(151, 266, 37, 38)
-	filterPlus   = rl.NewRectangle(336, 266, 37, 38)
+	filterButton = rl.NewRectangle(28, 176, 159, 28)
+	filterMenu   = rl.NewRectangle(28, 211, 246, 117)
+	filterWidth  = rl.NewRectangle(83, 266, 136, 38)
+	filterMinus  = rl.NewRectangle(40, 266, 37, 38)
+	filterPlus   = rl.NewRectangle(225, 266, 37, 38)
 )
 
 type radioFilterPanel struct {
@@ -36,7 +36,7 @@ type filterEdgeDrag struct {
 }
 
 func filterSlotRect(i int) rl.Rectangle {
-	return rl.NewRectangle(151+float32(i)*75, 222, 69, 36)
+	return rl.NewRectangle(40+float32(i)*75, 222, 69, 36)
 }
 
 func widthAvailable(f civ.FilterState, now time.Time) bool {
@@ -278,7 +278,7 @@ func (r *radioPanel) drawFilterMenu(state civ.State) {
 	drawConsoleButton(filterPlus, "+", false, false)
 	for i, value := range f.PBT {
 		if value != 128 && recentTuning(time.Now(), f.PBTAt[i]) {
-			drawText("PBT activo", 151, 306, 13, color.amber)
+			drawText("PBT activo", 40, 306, 13, color.amber)
 			break
 		}
 	}
