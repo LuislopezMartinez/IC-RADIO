@@ -22,15 +22,18 @@ var coverageLimits = map[byte][2]int64{
 	0x10: {50000000, 52000000},
 }
 
-func (r *radioPanel) coverageBand(frequency int64) int {
-	if r.selectedBand != 0 {
+func (r *radioPanel) coverageBand(state civ.State) int {
+	if state.VFOKnown && state.VFO < 2 {
+		if state.FrequencyAt.Before(state.VFOAt) {
+			return -1
+		}
 		for i, band := range radioBands {
-			if band.code == r.selectedBand {
+			if band.code == r.selectedBand[state.VFO] {
 				return i
 			}
 		}
 	}
-	return bandAtFrequency(frequency)
+	return bandAtFrequency(state.Frequency)
 }
 
 func rfFrequencyX(graph rl.Rectangle, sweep civ.Sweep, hz int64) float32 {
@@ -43,12 +46,12 @@ func rfBandBar(graph, waterfall rl.Rectangle) rl.Rectangle {
 	return rl.NewRectangle(graph.X, graph.Y+graph.Height+(gap-height)/2, graph.Width, height)
 }
 
-func (a *app) drawBandCoverage(graph, waterfall rl.Rectangle, sweep civ.Sweep, frequency, tuned, cursor int64, exact bool) {
+func (a *app) drawBandCoverage(graph, waterfall rl.Rectangle, sweep civ.Sweep, state civ.State, tuned, cursor int64, exact bool) {
 	bar := rfBandBar(graph, waterfall)
 	outside := rl.NewColor(32, 32, 36, 255)
 	inside := rl.NewColor(204, 205, 208, 255)
 	rl.DrawRectangleRec(bar, outside)
-	index := a.radio.coverageBand(frequency)
+	index := a.radio.coverageBand(state)
 	var limits [2]int64
 	if index >= 0 {
 		limits = coverageLimits[radioBands[index].code]

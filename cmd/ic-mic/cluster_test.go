@@ -11,7 +11,7 @@ import (
 
 func TestClusterLimitsUseActiveBandAndVisibleSweep(t *testing.T) {
 	now := time.Now()
-	radio := radioPanel{selectedBand: 0x05}
+	radio := radioPanel{selectedBand: [2]byte{0x05}}
 	state := civ.State{Frequency: 14314000, FrequencyAt: now, Sweep: civ.Sweep{Low: 14290000, High: 14400000, At: now}}
 	if low, high, ok := radio.clusterLimits(state); !ok || low != 14290000 || high != 14350000 {
 		t.Fatalf("20m bounds: %d–%d, valid = %v", low, high, ok)

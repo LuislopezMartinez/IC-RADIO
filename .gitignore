@@ -1,6 +1,7 @@
 ic-mic.exe
 ic-radio.exe
 ic-radio-server.exe
+ic-radio-updater.exe
 *.exe~
 settings.json
 *.log

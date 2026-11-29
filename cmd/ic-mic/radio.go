@@ -40,7 +40,7 @@ type radioPanel struct {
 	cluster                               clusterPanel
 	confirmVFOEqualize                    bool
 	vfoEqualizeSent, vfoEqualizeBaseline  time.Time
-	selectedBand                          byte
+	selectedBand                          [2]byte
 	page                                  radioPage
 	session                               remote.Radio
 	remote                                *remote.Client
@@ -349,7 +349,7 @@ func (a *app) disconnectRadio() {
 	a.keyPTTActive, a.mousePTTActive = false, false
 	a.radio.session = nil
 	a.radio.vfoEqualizeSent = time.Time{}
-	a.radio.selectedBand = 0
+	a.radio.selectedBand = [2]byte{}
 	a.radio.initialVFOPending = false
 	a.radio.cancelInput()
 	a.message = "Puerto desconectado"
@@ -1025,7 +1025,7 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 		rx = cursor
 	}
 	r.drawFilterEdge(state, rx, mouse)
-	a.drawBandCoverage(graph, waterfall, sweep, state.Frequency, hz, cursor, exact)
+	a.drawBandCoverage(graph, waterfall, sweep, state, hz, cursor, exact)
 	r.swr.overlay(graph, sweep)
 	drawSplitMarkers(graph, waterfall, sweep, state, rx, confirmedRX, tx)
 	r.drawClusterLabels(state, mouse)

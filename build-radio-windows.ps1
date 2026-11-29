@@ -1,4 +1,9 @@
+param([string]$Version)
+
 $ErrorActionPreference = 'Stop'
+if ($Version -and $Version -notmatch '^v\d+\.\d+\.\d+$') {
+    throw 'Version must have the form v1.2.3.'
+}
 
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $outputPath = Join-Path $projectRoot 'ic-radio.exe'
@@ -53,10 +58,26 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Las pruebas fallaron con codigo $LASTEXITCODE." }
 
     Write-Host 'Generando ejecutable...'
-    & $goPath build -mod=vendor -tags noaudio -trimpath -ldflags '-H=windowsgui' -o $outputPath ./cmd/ic-mic
+    $clientFlags = '-H=windowsgui'
+    if ($Version) {
+        $clientFlags += " -X github.com/LuislopezMartinez/IC-RADIO/internal/update.CurrentVersion=$Version"
+    }
+    & $goPath build -mod=vendor -tags noaudio -trimpath -ldflags $clientFlags -o $outputPath ./cmd/ic-mic
     if ($LASTEXITCODE -ne 0) { throw "La compilacion fallo con codigo $LASTEXITCODE." }
     & $goPath build -mod=vendor -trimpath -o (Join-Path $projectRoot 'ic-radio-server.exe') ./cmd/ic-radio-server
     if ($LASTEXITCODE -ne 0) { throw "La compilacion del servidor fallo con codigo $LASTEXITCODE." }
+    & $goPath build -mod=vendor -trimpath -ldflags '-H=windowsgui' -o (Join-Path $projectRoot 'ic-radio-updater.exe') ./cmd/ic-radio-updater
+    if ($LASTEXITCODE -ne 0) { throw "Updater build failed with code $LASTEXITCODE." }
+    if ($Version) {
+        $distPath = Join-Path $projectRoot 'dist'
+        New-Item -ItemType Directory -Force -Path $distPath | Out-Null
+        $packagePath = Join-Path $distPath "IC-RADIO-Windows-x64-$Version.zip"
+        $packageFiles = @('ic-radio.exe', 'ic-radio-server.exe', 'ic-radio-updater.exe', 'runtime', 'README.md', 'RELEASE_NOTES.md', 'THIRD_PARTY_NOTICES.md', 'THIRD_PARTY_LICENSES')
+        Compress-Archive -LiteralPath $packageFiles -DestinationPath $packagePath -Force
+        $hash = (Get-FileHash -LiteralPath $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        Set-Content -LiteralPath "$packagePath.sha256" -Value "$hash  $(Split-Path -Leaf $packagePath)" -Encoding ascii
+        Write-Host "Portable package: $packagePath"
+    }
 }
 finally {
     Pop-Location

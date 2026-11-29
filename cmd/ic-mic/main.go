@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/swr"
@@ -310,6 +311,7 @@ type viewState struct {
 }
 
 type app struct {
+	updates                 appUpdates
 	radio                   radioPanel
 	processor               *audio.Processor
 	engine                  *audioio.Engine
@@ -504,9 +506,15 @@ func main() {
 	rl.SetWindowMinSize(960, 540)
 	rl.SetTargetFPS(60)
 
-	for !rl.WindowShouldClose() {
+	updateContext, cancelUpdate := context.WithCancel(context.Background())
+	defer cancelUpdate()
+	a.updates.ctx = updateContext
+	a.updates.startCheck()
+	for !rl.WindowShouldClose() && !a.updates.restart {
 		mouse := virtualMouse()
-		a.update(mouse)
+		if !a.updateSoftware(mouse) {
+			a.update(mouse)
+		}
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.Black)
 		destination := destinationRect()
@@ -514,6 +522,9 @@ func main() {
 		rl.BeginMode2D(camera)
 		drawConsoleChassis()
 		a.draw(mouse)
+		if a.radio.page == pageConfig {
+			a.updates.draw()
+		}
 		rl.EndMode2D()
 		rl.EndDrawing()
 	}

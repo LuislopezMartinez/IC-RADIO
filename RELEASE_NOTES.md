@@ -1,13 +1,13 @@
-# IC-RADIO v0.15.0
+# IC-RADIO v0.16.0
 
-IC-RADIO is dedicated to local USB CI-V and remote LAN control of the Icom IC-7300 and IC-7300MK2 on Windows.
+Windows console for local USB CI-V and remote LAN control of the Icom IC-7300 and IC-7300MK2.
 
 ## Highlights
 
-- Added a NOISE FLOOR control with a −80 to −50 dB threshold for attenuating low-level values in the RF and peak traces.
-- Saved the noise floor threshold and enabled state independently by band and VFO.
-- Updated the Operación layout and the mode, filter, VFO, tuning step and SPLIT controls.
+- Versioned portable builds check GitHub Releases at startup. Use **CFG > Check for Updates** to view release notes and install an available update.
+- The updater verifies the ZIP against its SHA-256 file. Client and server settings in AppData are preserved.
+- Band selection and RF coverage now follow VFO A and VFO B independently.
 
 ## Download
 
-Extract `IC-RADIO-Windows-x64-v0.15.0.zip` and run `ic-radio.exe`. For remote operation, run `ic-radio-server.exe` on the PC connected to the radio by USB. Keep the `runtime` folder alongside the executables.
+Extract `IC-RADIO-Windows-x64-v0.16.0.zip` and run `ic-radio.exe`. Older copies need this first update manually. Keep the `runtime` folder and the updater beside the client. For remote operation, run `ic-radio-server.exe` on the PC connected to the radio.

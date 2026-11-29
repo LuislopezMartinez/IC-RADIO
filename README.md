@@ -48,6 +48,12 @@ digitally signed.
 
 Settings are stored in `%AppData%\IC-MIC\settings.json`.
 
+### Updates
+
+Versioned Windows portable builds check GitHub Releases at startup. Open **CFG → Check for Updates** to view the release notes and choose **Install Update**. End any transmission or SWR sweep before installing. Close the server first if it runs from the same folder. For a remote setup, run the updater on each PC whose local copy needs updating. Client settings and server settings in AppData are preserved.
+
+Build a portable release with `build-radio-windows.ps1 -Version vX.Y.Z` and attach both the generated ZIP and its `.sha256` file to the matching GitHub release. Copies installed before the updater was included need one manual upgrade to a portable build that contains it.
+
 > Headphones are recommended when using `MON`; loudspeakers can create acoustic
 > feedback through the microphone.
 
