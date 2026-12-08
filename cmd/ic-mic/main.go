@@ -492,6 +492,7 @@ func main() {
 	defer rl.CloseWindow()
 	a.openUSBDial()
 	defer a.usbDial.input.close()
+	defer a.usbDial.stopWinUSB()
 	defer a.radio.unload()
 	codepoints := latinCodepoints()
 	regularFont = rl.LoadFontFromMemory(".ttf", appfonts.InterRegular, 64, codepoints)
@@ -520,6 +521,7 @@ func main() {
 		if !a.updateSoftware() {
 			a.update(mouse)
 		}
+		a.usbDial.input.setVolumeBlock(a.radio.page == pageOperation && a.settings.USBDial.BlockVolume && !a.settings.USBDial.WinUSB && rl.IsWindowFocused())
 		rl.BeginDrawing()
 		rl.ClearBackground(rl.Black)
 		destination := destinationRect()
@@ -1100,7 +1102,7 @@ func (a *app) updateKeyboardPTT() {
 	}
 	key := a.effectivePTTKey()
 	modifiers := (!a.settings.PTTCtrl || ctrlDown()) && (!a.settings.PTTAlt || altDown()) && (!a.settings.PTTShift || shiftDown())
-	dialKey := a.usbDial.usesKeyboard(a.settings.USBDial.Bindings)
+	dialKey := !a.settings.USBDial.WinUSB && a.usbDial.usesKeyboard(a.settings.USBDial.Bindings)
 	if a.settings.PTTMode == "hold" {
 		down := modifiers && rl.IsKeyDown(key)
 		if down && !dialKey && !a.keyPTTActive && (!a.settings.RemoteMode || rl.IsKeyPressed(key)) {

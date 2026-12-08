@@ -13,13 +13,20 @@ $fftwPath = Join-Path $projectRoot 'runtime\libfftw3-3.dll'
 Write-Host 'Preparando compilacion de IC-RADIO...'
 
 $portableTools = Join-Path (Split-Path -Parent $projectRoot) 'work\toolchain'
+$sharedTools = $env:IC_RADIO_TOOLCHAIN
+if (-not $sharedTools) {
+    # Explorer may have inherited its environment before this value was set.
+    $sharedTools = [Environment]::GetEnvironmentVariable('IC_RADIO_TOOLCHAIN', 'User')
+}
 $go = Get-Command go.exe -CommandType Application -ErrorAction SilentlyContinue
 if ($go) {
     $goPath = $go.Source
 } else {
     $goPath = @(
-        (Join-Path $portableTools 'go\bin\go.exe'),
+        (Join-Path $portableTools 'go\bin\go.exe')
+        (Join-Path $env:LOCALAPPDATA 'Programs\Go\bin\go.exe')
         (Join-Path $env:ProgramFiles 'Go\bin\go.exe')
+        if ($sharedTools) { Join-Path $sharedTools 'go\bin\go.exe' }
     ) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 }
 if (-not $goPath) {
@@ -30,10 +37,12 @@ $compilerCommand = Get-Command gcc.exe -CommandType Application -ErrorAction Sil
 $compiler = if ($compilerCommand) { Get-Item -LiteralPath $compilerCommand.Source }
 if (-not $compiler) {
     $knownCompilers = @(
-        (Join-Path $portableTools 'w64devkit\bin\gcc.exe'),
-        'C:\msys64\ucrt64\bin\gcc.exe',
-        'C:\msys64\mingw64\bin\gcc.exe',
-        'C:\mingw64\bin\gcc.exe',
+        (Join-Path $portableTools 'w64devkit\bin\gcc.exe')
+        (Join-Path $env:LOCALAPPDATA 'Programs\w64devkit\bin\gcc.exe')
+        if ($sharedTools) { Join-Path $sharedTools 'w64devkit\bin\gcc.exe' }
+        'C:\msys64\ucrt64\bin\gcc.exe'
+        'C:\msys64\mingw64\bin\gcc.exe'
+        'C:\mingw64\bin\gcc.exe'
         'C:\w64devkit\bin\gcc.exe'
     )
     $compilerPath = $knownCompilers | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
@@ -42,7 +51,7 @@ if (-not $compiler) {
     }
 }
 if (-not $compiler) {
-    throw 'No se encontro gcc.exe. Instala MinGW-w64 o w64devkit para compilar con CGO.'
+    throw 'No se encontro gcc.exe. Instala MinGW-w64 o w64devkit, o configura IC_RADIO_TOOLCHAIN con la carpeta de herramientas.'
 }
 if (-not (Test-Path -LiteralPath $wdspPath) -or -not (Test-Path -LiteralPath $fftwPath)) {
     throw 'Falta el runtime portable WDSP. Ejecuta .\build-wdsp-windows.ps1 primero.'

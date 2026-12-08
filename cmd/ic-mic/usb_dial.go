@@ -1,7 +1,7 @@
 package main
 
 import (
-	"fmt"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -18,7 +18,7 @@ const (
 const tuningKeyRepeatDelay = 300 * time.Millisecond
 const tuningKeyRepeatInterval = 100 * time.Millisecond
 
-var usbActions = [...]string{"SUBIR FRECUENCIA", "BAJAR FRECUENCIA", "ALTERNAR FINE / COARSE"}
+var usbActions = [...]string{"SUBIR FRECUENCIA", "BAJAR FRECUENCIA", "ALTERNAR PASO"}
 
 type usbInterface struct {
 	path        string
@@ -36,13 +36,19 @@ type usbInputEvent struct {
 }
 
 type usbDialSettings struct {
-	Paths    []string    `json:"interfaces,omitempty"`
-	Bindings [3]usbEvent `json:"bindings"`
-	Keys     [3]int32    `json:"keys"`
+	Paths          []string    `json:"interfaces,omitempty"`
+	Bindings       [3]usbEvent `json:"bindings"`
+	Keys           [3]int32    `json:"keys"`
+	BlockVolume    bool        `json:"block_windows_volume,omitempty"`
+	WinUSB         bool        `json:"winusb,omitempty"`
+	WinUSBBindings [3]usbEvent `json:"winusb_bindings"`
 }
 
 type usbDial struct {
 	input            rawUSBInput
+	winUSB           *winUSBDialSession
+	winUSBStatus     winUSBDialStatus
+	winUSBStopping   bool
 	paths            map[string]bool
 	baseline         map[string]bool
 	learning         int // Action index plus one, or zero when idle.
@@ -51,7 +57,6 @@ type usbDial struct {
 	keyRepeatAt      [usbToggle]time.Time
 	keyRepeatUpdated bool
 	nextScan         time.Time
-	coarse           bool
 	status           string
 	startError       error
 	events           []usbInputEvent
@@ -75,8 +80,12 @@ func (a *app) pollUSBDial() {
 		clear(d.keyRepeatAt[:])
 	}
 	d.keyRepeatUpdated = false
-	d.events = append(d.events[:0], d.input.events...)
+	d.events = d.events[:0]
+	if !a.settings.USBDial.WinUSB {
+		d.events = append(d.events, d.input.events...)
+	}
 	d.input.events = d.input.events[:0]
+	d.pollWinUSB(a.settings.USBDial.WinUSB)
 	if a.radio.page != pageConfig || a.configPanel != configUSB || rl.IsKeyPressed(rl.KeyEscape) {
 		d.learning, d.baseline, d.status = 0, nil, ""
 		d.keyLearning, d.keyStatus = 0, ""
@@ -101,10 +110,37 @@ func usbActionRect(index int) rl.Rectangle {
 
 var usbDetectRect = rl.NewRectangle(1090, 413, 245, 44)
 var usbClearRect = configControl(1345, 413)
+var usbBlockVolumeRect = rl.NewRectangle(1010, 811, 545, 44)
+var usbWinUSBRect = rl.NewRectangle(1090, 470, 460, 44)
 
 func (a *app) updateUSBDialConfig(mouse rl.Vector2) {
-	a.updateTuningKeys(mouse)
 	d := &a.usbDial
+	if runtime.GOOS == "windows" && clicked(mouse, usbWinUSBRect) {
+		settings := &a.settings.USBDial
+		settings.WinUSB = !settings.WinUSB
+		if settings.WinUSB && settings.WinUSBBindings == [3]usbEvent{} {
+			for i, binding := range settings.Bindings {
+				if strings.HasPrefix(binding.Path, `\\?\HID#`+liebeWHMediaInterface+"#") {
+					settings.WinUSBBindings[i] = usbEvent{winUSBDialPath, binding.Code}
+				}
+			}
+		}
+		d.learning, d.keyLearning, d.baseline, d.status = 0, 0, nil, ""
+		a.save()
+		return
+	}
+	if !a.settings.USBDial.WinUSB && d.input.canBlockVolume() && clicked(mouse, usbBlockVolumeRect) {
+		a.settings.USBDial.BlockVolume = !a.settings.USBDial.BlockVolume
+		a.save()
+		return
+	}
+	a.updateTuningKeys(mouse)
+	if a.settings.USBDial.WinUSB {
+		if d.winUSBStatus.connected {
+			a.updateDialBindings(mouse, &a.settings.USBDial.WinUSBBindings)
+		}
+		return
+	}
 	if d.startError != nil {
 		return
 	}
@@ -163,6 +199,11 @@ func (a *app) updateUSBDialConfig(mouse rl.Vector2) {
 	if len(d.paths) == 0 || d.baseline != nil {
 		return
 	}
+	a.updateDialBindings(mouse, &a.settings.USBDial.Bindings)
+}
+
+func (a *app) updateDialBindings(mouse rl.Vector2, bindings *[3]usbEvent) {
+	d := &a.usbDial
 	for i := range usbActions {
 		if clicked(mouse, usbActionRect(i)) {
 			d.learning = i + 1
@@ -176,10 +217,9 @@ func (a *app) updateUSBDialConfig(mouse rl.Vector2) {
 	}
 	for _, input := range d.events {
 		event := input.usbEvent
-		if input.repeat || !d.paths[event.Path] {
+		if input.repeat {
 			continue
 		}
-		bindings := &a.settings.USBDial.Bindings
 		index := d.learning - 1
 		for i, binding := range bindings {
 			if i != index && binding == event {
@@ -200,6 +240,37 @@ func (a *app) drawUSBDialConfig() {
 	drawDarkDisplay(configContentRect)
 	drawText("MANDO USB DE SINTONÍA", 50, 419, 26, color.text)
 	a.drawTuningKeys()
+	if runtime.GOOS == "windows" {
+		label := "USAR WINUSB · LIEBEWH"
+		if a.settings.USBDial.WinUSB {
+			label = "WINUSB ACTIVO · VOLVER A HID"
+		}
+		drawButton(usbWinUSBRect, label, a.settings.USBDial.WinUSB)
+	}
+	if a.settings.USBDial.WinUSB {
+		status := d.winUSBStatus.message
+		if status == "" {
+			status = "Buscando interfaz WinUSB…"
+		}
+		drawText(ellipsis(status, 90), 50, 473, 18, color.text)
+		if d.winUSBStatus.connected {
+			drawText("Windows entrega los informes de MI_04 a IC-RADIO por WinUSB.", 50, 502, 17, color.green)
+			a.drawDialBindings(a.settings.USBDial.WinUSBBindings)
+		}
+		return
+	}
+	if d.input.canBlockVolume() {
+		label := "BLOQUEAR VOLUMEN EN OPERACIÓN"
+		if a.settings.USBDial.BlockVolume {
+			label = "BLOQUEO DE VOLUMEN ACTIVADO"
+		}
+		drawButton(usbBlockVolumeRect, label, a.settings.USBDial.BlockVolume)
+		hint := "Afecta también a las teclas de volumen del teclado."
+		if d.input.volumeHookError != nil {
+			hint = "Windows no permitió instalar el bloqueo de teclas."
+		}
+		drawText(hint, 1010, 787, 15, color.muted)
+	}
 	if d.startError != nil {
 		drawText(ellipsis("Captura HID no disponible: "+d.startError.Error(), 108), 50, 477, 18, color.muted)
 		return
@@ -234,17 +305,23 @@ func (a *app) drawUSBDialConfig() {
 	drawText(ellipsis(deviceLabel, 95), 50, 473, 18, color.text)
 	drawText(captureLabel, 50, 502, 17, color.amber)
 	if len(d.paths) > 0 {
-		for i, label := range usbActions {
-			binding := a.settings.USBDial.Bindings[i]
-			action := "APRENDER"
-			if binding.Code != "" {
-				action = ellipsis(binding.Code, 20)
-			}
-			if d.learning == i+1 {
-				action = "ESPERANDO EVENTO"
-			}
-			drawButton(usbActionRect(i), label+"  ·  "+action, d.learning == i+1)
+		a.drawDialBindings(a.settings.USBDial.Bindings)
+	} else {
+		drawText(ellipsis(d.status, 120), 50, 630, 18, color.muted)
+	}
+}
+
+func (a *app) drawDialBindings(bindings [3]usbEvent) {
+	d := &a.usbDial
+	for i, label := range usbActions {
+		action := "APRENDER"
+		if bindings[i].Code != "" {
+			action = ellipsis(bindings[i].Code, 20)
 		}
+		if d.learning == i+1 {
+			action = "ESPERANDO EVENTO"
+		}
+		drawButton(usbActionRect(i), label+"  ·  "+action, d.learning == i+1)
 	}
 	drawText(ellipsis(d.status, 120), 50, 630, 18, color.muted)
 }
@@ -255,6 +332,9 @@ func (a *app) tuneExternalDial(frequency int64, canTune bool) {
 		return
 	}
 	bindings := a.settings.USBDial.Bindings
+	if a.settings.USBDial.WinUSB {
+		bindings = a.settings.USBDial.WinUSBBindings
+	}
 	var handled [3]bool
 	for _, event := range d.events {
 		switch event.usbEvent {
@@ -312,8 +392,14 @@ func (a *app) tuneExternalDial(frequency int64, canTune bool) {
 }
 
 func (a *app) applyDialAction(action int, frequency int64, canTune bool) {
+	r := &a.radio
+	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
 	if action == usbToggle {
-		a.usbDial.coarse = !a.usbDial.coarse
+		r.step = tuningFineIndex
+		if step == tuningSteps[tuningFineIndex] {
+			r.step = tuningCoarseIndex
+		}
+		r.digitStep = 0
 		return
 	}
 	if canTune && frequency > 0 {
@@ -321,15 +407,8 @@ func (a *app) applyDialAction(action int, frequency int64, canTune bool) {
 		if action == usbLower {
 			delta = -1
 		}
-		a.radio.wheel.queue(time.Now(), frequency, a.usbDial.step(), delta)
+		r.wheel.queue(time.Now(), frequency, step, delta)
 	}
-}
-
-func (d *usbDial) step() int64 {
-	if d.coarse {
-		return 1000
-	}
-	return 10
 }
 
 func (d *usbDial) usesKeyboard(bindings [3]usbEvent) bool {
@@ -344,12 +423,4 @@ func (d *usbDial) usesKeyboard(bindings [3]usbEvent) bool {
 		}
 	}
 	return d.input.boundKeyDown(bindings)
-}
-
-func (d *usbDial) modeLabel() string {
-	mode := "FINE"
-	if d.coarse {
-		mode = "COARSE"
-	}
-	return fmt.Sprintf("%s  ·  %d Hz", mode, d.step())
 }

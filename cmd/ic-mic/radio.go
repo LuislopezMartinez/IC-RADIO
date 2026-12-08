@@ -22,7 +22,13 @@ const (
 )
 
 var scopeSpans = [...]int64{2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000}
-var tuningSteps = [...]int64{100, 1000, 10, 1}
+
+const (
+	tuningCoarseIndex = 1
+	tuningFineIndex   = 2
+)
+
+var tuningSteps = [...]int64{100, tuningCoarseIndex: 1000, tuningFineIndex: 10, 1}
 var radioModes = [...]string{"LSB", "USB", "AM", "CW", "RTTY", "FM", "WFM", "CW-R", "RTTY-R"}
 var radioMeters = [...]struct {
 	label string
@@ -886,9 +892,6 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
 	drawAccentControl(stepRect(), fmt.Sprintf("%d Hz", step), color.amber, r.digitStep != 0)
 	r.drawSplitTuning(state, online, transmitting, mouse)
-	if len(a.usbDial.paths) != 0 || a.settings.USBDial.Keys != [3]int32{} {
-		drawText(a.usbDial.modeLabel(), 550, 213, 15, color.amber)
-	}
 	a.drawRadioMeter(state, online)
 	if transmitting {
 		now := time.Now()

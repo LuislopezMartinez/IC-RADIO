@@ -22,6 +22,11 @@ var (
 	rawSetSubclass  = rawComctl32.NewProc("SetWindowSubclass")
 	rawDropSubclass = rawComctl32.NewProc("RemoveWindowSubclass")
 	rawNextSubclass = rawComctl32.NewProc("DefSubclassProc")
+	rawForeground   = rawUser32.NewProc("GetForegroundWindow")
+	volumeSetHook   = rawUser32.NewProc("SetWindowsHookExW")
+	volumeDropHook  = rawUser32.NewProc("UnhookWindowsHookEx")
+	volumeNextHook  = rawUser32.NewProc("CallNextHookEx")
+	currentModule   = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW")
 )
 
 type rawListEntry struct {
@@ -36,14 +41,18 @@ type rawRegistration struct {
 }
 
 type rawUSBInput struct {
-	window, callback uintptr
-	devices          map[uintptr]usbInterface
-	paths            map[string]bool
-	registered       map[[2]uint16]bool
-	events           []usbInputEvent
-	lastReport       map[uintptr]map[byte]string
-	keysDown         map[uintptr]map[uint16]bool
-	dirty            bool
+	window, callback   uintptr
+	devices            map[uintptr]usbInterface
+	paths              map[string]bool
+	registered         map[[2]uint16]bool
+	events             []usbInputEvent
+	lastReport         map[uintptr]map[byte]string
+	keysDown           map[uintptr]map[uint16]bool
+	dirty              bool
+	blockVolume        bool
+	volumeHook         uintptr
+	volumeHookCallback uintptr
+	volumeHookError    error
 }
 
 func (u *rawUSBInput) open() error {
@@ -64,6 +73,7 @@ func (u *rawUSBInput) open() error {
 }
 
 func (u *rawUSBInput) close() {
+	u.setVolumeBlock(false)
 	if u.window == 0 {
 		return
 	}
@@ -195,7 +205,70 @@ func (u *rawUSBInput) refresh() error {
 	return nil
 }
 
+func (u *rawUSBInput) canBlockVolume() bool { return u.window != 0 }
+
+func (u *rawUSBInput) setVolumeBlock(enabled bool) {
+	enabled = enabled && u.canBlockVolume()
+	if enabled == u.blockVolume {
+		return
+	}
+	u.blockVolume = enabled
+	if !enabled {
+		if u.volumeHook != 0 {
+			if removed, _, _ := volumeDropHook.Call(u.volumeHook); removed != 0 {
+				u.volumeHook = 0
+			}
+		}
+		return
+	}
+	if u.volumeHook != 0 {
+		return
+	}
+	if u.volumeHookCallback == 0 {
+		u.volumeHookCallback = syscall.NewCallback(u.volumeKeyboardProc)
+	}
+	module, _, _ := currentModule.Call(0)
+	hook, _, err := volumeSetHook.Call(13, u.volumeHookCallback, module, 0) // WH_KEYBOARD_LL
+	u.volumeHook = hook
+	u.volumeHookError = nil
+	if hook == 0 {
+		u.volumeHookError = err
+	}
+}
+
+func (u *rawUSBInput) volumeKeyboardProc(code int32, message uintptr, key *uint32) uintptr {
+	// KBDLLHOOKSTRUCT starts with vkCode. Raw Input still handles device reports.
+	if code == 0 && u.blockVolume && key != nil && isVolumeMessage(message, uintptr(*key), 0) {
+		foreground, _, _ := rawForeground.Call()
+		if foreground == u.window {
+			return 1
+		}
+	}
+	result, _, _ := volumeNextHook.Call(0, uintptr(code), message, uintptr(unsafe.Pointer(key)))
+	return result
+}
+
+func isVolumeMessage(message, wParam, lParam uintptr) bool {
+	switch message {
+	case 0x0319: // WM_APPCOMMAND; the high word also contains the input source.
+		command := (lParam >> 16) & 0x0fff
+		return command >= 8 && command <= 10 // Mute, Volume Down, Volume Up.
+	case 0x0100, 0x0101, 0x0104, 0x0105: // WM_KEYDOWN/UP, WM_SYSKEYDOWN/UP.
+		return wParam >= 0xad && wParam <= 0xaf // VK_VOLUME_MUTE through VK_VOLUME_UP.
+	}
+	return false
+}
+
 func (u *rawUSBInput) windowProc(window, message, wParam, lParam, _, _ uintptr) uintptr {
+	if u.blockVolume && isVolumeMessage(message, wParam, lParam) {
+		foreground, _, _ := rawForeground.Call()
+		if foreground == window {
+			if message == 0x0319 {
+				return 1 // WM_APPCOMMAND requires TRUE when handled.
+			}
+			return 0
+		}
+	}
 	switch message {
 	case 0x0008: // WM_KILLFOCUS
 		clear(u.keysDown)

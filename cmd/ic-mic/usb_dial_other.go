@@ -5,9 +5,10 @@ package main
 import "errors"
 
 type rawUSBInput struct {
-	devices map[uintptr]usbInterface
-	events  []usbInputEvent
-	dirty   bool
+	devices         map[uintptr]usbInterface
+	events          []usbInputEvent
+	dirty           bool
+	volumeHookError error
 }
 
 func (*rawUSBInput) open() error {
@@ -15,6 +16,10 @@ func (*rawUSBInput) open() error {
 }
 
 func (*rawUSBInput) close() {}
+
+func (*rawUSBInput) canBlockVolume() bool { return false }
+
+func (*rawUSBInput) setVolumeBlock(bool) {}
 
 func (*rawUSBInput) refresh() error { return nil }
 

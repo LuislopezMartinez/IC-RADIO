@@ -90,10 +90,20 @@ On Windows, **CFG → Mando USB de sintonía** detects a USB dial by comparing t
 input interfaces before and after you connect it. Click **Detectar mando** with
 the dial unplugged, plug it in, then click **Comparar**. Select each action and
 turn the dial or press its button to learn the event. In **Operación**, with the
-window focused, the dial tunes in 10 Hz (Fine) or 1 kHz (Coarse) steps.
+window focused, the dial uses the current **PASO** value. The assigned button
+switches **PASO** between 10 Hz and 1 kHz.
 Windows can still act on standard multimedia or keyboard events.
 The **Atajos de teclado** section can also bind the three tuning actions without
 a detected dial. It accepts single keys such as F13, F14, and F15 from a remapper.
+
+For the LiebeWH dial with USB ID `1189:8890`, **Usar WinUSB · LiebeWH** reads
+the multimedia USB interface directly. Windows must bind WinUSB to
+`USB\VID_1189&PID_8890&MI_04` for this mode, for example using
+[Zadig](https://github.com/pbatard/libwdi/wiki/Zadig). Select only interface 4
+and keep the composite parent and other interfaces on their existing drivers.
+Once CFG shows the WinUSB connection, test the existing assignments or learn
+the three actions. To return to standard multimedia operation, restore the
+HID driver on interface 4 in Device Manager and switch CFG back to HID.
 
 In **Operación**, use **RF POWER** to adjust the radio's output setting over CI-V. **TUNER** toggles the internal tuner and **TUNE** starts a tuning cycle. In **CFG**, **VFO INICIAL** lets you choose A, B, or manual selection when connecting.
 

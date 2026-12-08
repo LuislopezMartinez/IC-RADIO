@@ -1,14 +1,14 @@
-# IC-RADIO v0.18.0
+# IC-RADIO v0.19.0
 
 Windows console for local USB CI-V and remote LAN control of the Icom IC-7300 and IC-7300MK2.
 
 ## Highlights
 
-- Detect a USB tuning dial and assign its events to tune up, tune down, or toggle between Fine (10 Hz) and Coarse (1 kHz).
-- Bind the same actions to individual keyboard keys, including F13–F15, without detecting a dial. Holding a tuning key starts repetition after 300 ms and repeats every 100 ms.
-- Switch between USB Dial, PTT Settings, Sonic Sequencer, and Updates within CFG. PTT settings are displayed in the lower panel and saved as you change them.
-- Windows can still act on standard multimedia dial events. Keyboard remapping, when used, is configured separately.
+- Read the LiebeWH USB dial (`1189:8890`) through WinUSB on multimedia interface `MI_04`. This mode requires associating WinUSB with that interface in Windows so the dial can tune without changing the system volume.
+- Use the displayed **PASO** value for USB dial and keyboard tuning. The assigned button alternates the same control between 10 Hz and 1 kHz.
+- Add an optional foreground volume-command block for standard HID mode. Its effectiveness depends on how Windows routes the device's multimedia events.
+- Run the double-click build launcher with a per-user toolchain, including when Go and GCC are absent from the Explorer process's PATH.
 
 ## Download
 
-Extract `IC-RADIO-Windows-x64-v0.18.0.zip` and run `ic-radio.exe`. Keep the `runtime` folder and updater alongside the executables. From earlier releases with the portable updater, use the update control in **CFG**.
+Extract `IC-RADIO-Windows-x64-v0.19.0.zip` and run `ic-radio.exe`. Keep the `runtime` folder and updater alongside the executables. To update an existing portable build, open **CFG → Actualizaciones**.
