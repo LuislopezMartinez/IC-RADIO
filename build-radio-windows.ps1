@@ -26,7 +26,8 @@ if (-not $goPath) {
     throw 'No se encontro go.exe. Instala Go o agrega su carpeta bin al PATH.'
 }
 
-$compiler = Get-Command gcc.exe -ErrorAction SilentlyContinue
+$compilerCommand = Get-Command gcc.exe -CommandType Application -ErrorAction SilentlyContinue
+$compiler = if ($compilerCommand) { Get-Item -LiteralPath $compilerCommand.Source }
 if (-not $compiler) {
     $knownCompilers = @(
         (Join-Path $portableTools 'w64devkit\bin\gcc.exe'),

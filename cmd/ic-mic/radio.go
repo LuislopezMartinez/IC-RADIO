@@ -176,6 +176,8 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 			a.mousePTTActive, a.keyPTTActive = false, false
 		}
 		a.txGainDrag = false
+		a.capturingPTTKey = false
+		a.signalDrag = -1
 		a.openDeviceMenu = -1
 		a.radio.cancelInput()
 		a.radio.page = radioPage(i)
@@ -395,6 +397,23 @@ func (a *app) civAddress() byte {
 
 func (a *app) updateRadioConfig(mouse rl.Vector2) {
 	r := &a.radio
+	if !r.editing && r.remoteEdit == 0 {
+		if a.updateConfigSelectors(mouse) {
+			return
+		}
+		switch a.configPanel {
+		case configUSB:
+			a.updateUSBDialConfig(mouse)
+		case configPTT:
+			a.updatePTTSettings(mouse)
+		case configSignal:
+			if !a.settings.RemoteMode {
+				a.updateSignalEditor(mouse)
+			}
+		case configUpdates:
+			a.updateSoftwarePanel(mouse)
+		}
+	}
 	if a.updateConnectionMode(mouse) {
 		return
 	}
@@ -451,11 +470,27 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 			a.save()
 		}
 	}
-	if clicked(mouse, configControl(930, 270)) {
-		a.pttSettingsOpen = true
-		a.capturingPTTKey = false
-	}
-	if clicked(mouse, configControl(1150, 270)) {
+}
+
+type configPanel int
+
+const (
+	configUSB configPanel = iota
+	configPTT
+	configSignal
+	configUpdates
+	configSelectorY = 334
+)
+
+var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES"}
+var configContentRect = rl.NewRectangle(30, 385, 1540, 490)
+
+func configSelector(index int) rl.Rectangle {
+	return configControl(30+220*float32(index), configSelectorY)
+}
+
+func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
+	if clicked(mouse, configControl(1365, configSelectorY)) {
 		a.settings.AlwaysOnTop = !a.settings.AlwaysOnTop
 		if a.settings.AlwaysOnTop {
 			rl.SetWindowState(rl.FlagWindowTopmost)
@@ -463,15 +498,21 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 			rl.ClearWindowState(rl.FlagWindowTopmost)
 		}
 		a.save()
+		return true
 	}
-	if clicked(mouse, configControl(50, 337)) {
-		a.signalEditorOpen = !a.signalEditorOpen
-		a.signalSelected, a.signalDrag = -1, -1
-		return
+	for index := range configPanelLabels {
+		panel := configPanel(index)
+		if (panel == configPTT || panel == configSignal) && a.settings.RemoteMode {
+			continue
+		}
+		if clicked(mouse, configSelector(index)) {
+			a.configPanel = panel
+			a.capturingPTTKey = false
+			a.signalDrag = -1
+			return true
+		}
 	}
-	if a.signalEditorOpen {
-		a.updateSignalEditor(mouse)
-	}
+	return false
 }
 
 func configControl(x, y float32) rl.Rectangle { return rl.NewRectangle(x, y, 205, 44) }
@@ -479,9 +520,31 @@ func configControl(x, y float32) rl.Rectangle { return rl.NewRectangle(x, y, 205
 func (a *app) drawRadioConfig(mouse rl.Vector2) {
 	if a.settings.RemoteMode {
 		a.drawRemoteConfig()
-		return
+	} else {
+		a.drawLocalConfig()
 	}
-	drawDarkDisplay(rl.NewRectangle(30, 96, 1540, 282))
+	for index, label := range configPanelLabels {
+		panel := configPanel(index)
+		if (panel == configPTT || panel == configSignal) && a.settings.RemoteMode {
+			continue
+		}
+		drawButton(configSelector(index), label, a.configPanel == panel)
+	}
+	drawButton(configControl(1365, configSelectorY), "SIEMPRE VISIBLE", a.settings.AlwaysOnTop)
+	switch a.configPanel {
+	case configPTT:
+		a.drawPTTSettings(mouse)
+	case configSignal:
+		a.drawSignalEditor(mouse)
+	case configUpdates:
+		a.updates.draw()
+	default:
+		a.drawUSBDialConfig()
+	}
+}
+
+func (a *app) drawLocalConfig() {
+	drawDarkDisplay(rl.NewRectangle(30, 96, 1540, 229))
 	a.drawConnectionMode()
 	drawText("CONEXIÓN IC-7300", 50, 114, 28, color.text)
 	drawText("CI-V USB 115200 · Unlink from [REMOTE]", 50, 152, 19, color.muted)
@@ -504,13 +567,7 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 		label = "DESCONECTAR"
 	}
 	drawButton(configControl(710, 270), label, a.ptt.Connected())
-	drawButton(configControl(930, 270), "AJUSTES PTT", false)
-	drawButton(configControl(1150, 270), "SIEMPRE VISIBLE", a.settings.AlwaysOnTop)
-	drawButton(configControl(50, 337), "SONIC SEQUENCER", a.signalEditorOpen)
 	drawText(ellipsis(a.message, 78), 720, 198, 17, color.muted)
-	if a.signalEditorOpen {
-		a.drawSignalEditor(mouse)
-	}
 }
 
 func (r *radioPanel) collectInput(allowed string, limit int) {
@@ -667,6 +724,7 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 		return
 	}
 	if !online || state.TX || a.ptt.TX() || !state.TXKnown {
+		a.tuneExternalDial(0, false)
 		return
 	}
 	if a.updateRadioButtons(mouse, state) {
@@ -715,6 +773,7 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 	}
 	wheelStep := operationTuningStep(r.digitStep, step,
 		rl.CheckCollisionPointRec(mouse, frequencyRect()) || rl.CheckCollisionPointRec(mouse, graph))
+	a.tuneExternalDial(rxTuningFrequency(state, time.Now()), canTune && !a.transmitting() && r.swr.cancel == nil && !r.modeMenu)
 	if delta := rl.GetMouseWheelMove(); canTune && wheelStep != 0 && delta != 0 && state.Frequency > 0 {
 		r.wheel.queue(time.Now(), rxTuningFrequency(state, time.Now()), wheelStep, float64(delta))
 	}
@@ -827,6 +886,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
 	drawAccentControl(stepRect(), fmt.Sprintf("%d Hz", step), color.amber, r.digitStep != 0)
 	r.drawSplitTuning(state, online, transmitting, mouse)
+	if len(a.usbDial.paths) != 0 || a.settings.USBDial.Keys != [3]int32{} {
+		drawText(a.usbDial.modeLabel(), 550, 213, 15, color.amber)
+	}
 	a.drawRadioMeter(state, online)
 	if transmitting {
 		now := time.Now()

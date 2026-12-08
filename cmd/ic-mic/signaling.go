@@ -532,8 +532,7 @@ func signalPianoBlackKeys() []signalBlackKey {
 }
 
 func (a *app) drawSignalEditor(mouse rl.Vector2) {
-	panel := rl.NewRectangle(30, 385, 1540, 475)
-	drawInsetPanel(panel, .025)
+	drawInsetPanel(configContentRect, .025)
 	drawMilitaryText("SONIC SEQUENCER", 50, 402, 28, color.text)
 	startTab := rl.NewRectangle(340, 397, 315, 52)
 	endTab := rl.NewRectangle(665, 397, 315, 52)

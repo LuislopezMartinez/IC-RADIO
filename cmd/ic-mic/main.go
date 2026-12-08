@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -272,6 +273,7 @@ type settings struct {
 	RXActiveTab     int                        `json:"rx_active_tab"`
 	MonitorEnabled  bool                       `json:"tx_monitor_enabled"`
 	AlwaysOnTop     bool                       `json:"always_on_top"`
+	USBDial         usbDialSettings            `json:"usb_dial"`
 	TestToneHz      float64                    `json:"test_tone_hz"`
 	TXFadeEnabled   bool                       `json:"tx_fade_enabled"`
 	TXFadeMS        float64                    `json:"tx_fade_ms"`
@@ -311,6 +313,7 @@ type viewState struct {
 }
 
 type app struct {
+	usbDial                 usbDial
 	updates                 appUpdates
 	radio                   radioPanel
 	processor               *audio.Processor
@@ -341,7 +344,7 @@ type app struct {
 	txGainDrag              bool
 	presetOverwrite         int
 	presetNameDraft         string
-	pttSettingsOpen         bool
+	configPanel             configPanel
 	capturingPTTKey         bool
 	keyPTTActive            bool
 	mousePTTActive          bool
@@ -361,7 +364,6 @@ type app struct {
 	voiceOriginalPreview    bool
 	rxWDSP                  *wdsp.Chain
 	localRXAudio            connectedRXAudio
-	signalEditorOpen        bool
 	signalTab               string
 	signalSelected          int
 	signalDrag              int
@@ -488,6 +490,8 @@ func main() {
 	rl.SetConfigFlags(windowFlags)
 	rl.InitWindow(1280, 720, "IC-RADIO · RX/TX Transceiver Console · By EA3IWW")
 	defer rl.CloseWindow()
+	a.openUSBDial()
+	defer a.usbDial.input.close()
 	defer a.radio.unload()
 	codepoints := latinCodepoints()
 	regularFont = rl.LoadFontFromMemory(".ttf", appfonts.InterRegular, 64, codepoints)
@@ -512,7 +516,8 @@ func main() {
 	a.updates.startCheck()
 	for !rl.WindowShouldClose() && !a.updates.restart {
 		mouse := virtualMouse()
-		if !a.updateSoftware(mouse) {
+		a.pollUSBDial()
+		if !a.updateSoftware() {
 			a.update(mouse)
 		}
 		rl.BeginDrawing()
@@ -522,9 +527,6 @@ func main() {
 		rl.BeginMode2D(camera)
 		drawConsoleChassis()
 		a.draw(mouse)
-		if a.radio.page == pageConfig {
-			a.updates.draw()
-		}
 		rl.EndMode2D()
 		rl.EndDrawing()
 	}
@@ -879,20 +881,13 @@ func (a *app) update(mouse rl.Vector2) {
 		a.stopTemporarySignalMonitor()
 		a.keyPTTActive, a.mousePTTActive = false, false
 		a.message = "TX stopped"
-		if a.pttSettingsOpen {
-			a.capturingPTTKey, a.pttSettingsOpen = false, false
-		}
+		a.capturingPTTKey = false
 		a.openDeviceMenu = -1
 		a.radio.cancelInput()
 	}
 	if a.ptt.TX() && time.Since(a.txSince) >= maxTXDuration {
 		a.setTX(false)
 		a.message = "TX stopped: 3-minute limit"
-	}
-	if a.pttSettingsOpen {
-		a.updatePTTSettings(mouse)
-		a.processor.Spectrum(a.spectrum, 10000)
-		return
 	}
 	if a.radio.page != pageConfig && !a.radio.editing && !a.radio.cancelled && !a.radio.cluster.login && !a.radio.modeMenu && !a.radio.bands.open && a.radio.bands.requestAt.IsZero() {
 		a.updateKeyboardPTT()
@@ -1103,14 +1098,12 @@ func (a *app) updateKeyboardPTT() {
 		}
 		return
 	}
-	key := a.settings.PTTKey
-	if key == 0 {
-		key = rl.KeySpace
-	}
+	key := a.effectivePTTKey()
 	modifiers := (!a.settings.PTTCtrl || ctrlDown()) && (!a.settings.PTTAlt || altDown()) && (!a.settings.PTTShift || shiftDown())
+	dialKey := a.usbDial.usesKeyboard(a.settings.USBDial.Bindings)
 	if a.settings.PTTMode == "hold" {
 		down := modifiers && rl.IsKeyDown(key)
-		if down && !a.keyPTTActive && (!a.settings.RemoteMode || rl.IsKeyPressed(key)) {
+		if down && !dialKey && !a.keyPTTActive && (!a.settings.RemoteMode || rl.IsKeyPressed(key)) {
 			a.keyPTTActive = a.setTX(true)
 			if a.settings.RemoteMode {
 				// A failed remote transmission requires a fresh key press.
@@ -1121,10 +1114,17 @@ func (a *app) updateKeyboardPTT() {
 			a.setTX(false)
 			a.keyPTTActive = false
 		}
-	} else if modifiers && rl.IsKeyPressed(key) {
+	} else if modifiers && !dialKey && rl.IsKeyPressed(key) {
 		a.toggleTX()
 	}
 }
+
+var (
+	pttShortcutRect = rl.NewRectangle(50, 494, 400, 60)
+	pttResetRect    = rl.NewRectangle(470, 494, 180, 60)
+	pttHoldRect     = rl.NewRectangle(50, 651, 350, 105)
+	pttLockRect     = rl.NewRectangle(420, 651, 350, 105)
+)
 
 func (a *app) updatePTTSettings(mouse rl.Vector2) {
 	if a.capturingPTTKey {
@@ -1134,38 +1134,43 @@ func (a *app) updatePTTSettings(mouse rl.Vector2) {
 					a.message = "Alt+F4 is reserved by Windows"
 					return
 				}
+				if slices.Contains(a.settings.USBDial.Keys[:], key) {
+					a.message = "Esa tecla está asignada a la sintonía"
+					return
+				}
 				a.settings.PTTKey = key
 				a.settings.PTTCtrl, a.settings.PTTAlt, a.settings.PTTShift = ctrlDown(), altDown(), shiftDown()
 				a.capturingPTTKey = false
+				a.save()
 				break
 			}
 		}
 	}
-	if clicked(mouse, rl.NewRectangle(500, 330, 400, 60)) {
+	if clicked(mouse, pttShortcutRect) {
 		a.capturingPTTKey = true
 	}
-	if clicked(mouse, rl.NewRectangle(920, 330, 180, 60)) {
+	if clicked(mouse, pttResetRect) {
+		if slices.Contains(a.settings.USBDial.Keys[:], int32(rl.KeySpace)) {
+			a.message = "La barra espaciadora está asignada a la sintonía"
+			return
+		}
 		a.settings.PTTKey, a.settings.PTTCtrl, a.settings.PTTAlt, a.settings.PTTShift = rl.KeySpace, false, false, false
 		a.capturingPTTKey = false
+		a.save()
 	}
-	if clicked(mouse, rl.NewRectangle(500, 465, 280, 105)) {
+	if clicked(mouse, pttHoldRect) {
 		if a.ptt.TX() {
 			a.setTX(false)
 		}
 		a.settings.PTTMode = "hold"
+		a.save()
 	}
-	if clicked(mouse, rl.NewRectangle(820, 465, 280, 105)) {
+	if clicked(mouse, pttLockRect) {
 		if a.ptt.TX() {
 			a.setTX(false)
 		}
 		a.settings.PTTMode = "lock"
-	}
-	if clicked(mouse, rl.NewRectangle(900, 715, 200, 55)) {
 		a.save()
-		a.pttSettingsOpen, a.capturingPTTKey = false, false
-	}
-	if clicked(mouse, rl.NewRectangle(500, 715, 200, 55)) || clicked(mouse, rl.NewRectangle(1125, 225, 45, 45)) {
-		a.pttSettingsOpen, a.capturingPTTKey = false, false
 	}
 }
 
@@ -1826,9 +1831,6 @@ func (a *app) draw(mouse rl.Vector2) {
 		} else {
 			a.drawRadioConfig(mouse)
 		}
-		if a.pttSettingsOpen {
-			a.drawPTTSettings(mouse)
-		}
 		return
 	}
 	drawAudioProfileButton(audioProfileRect(0), "TX", a.mode == "tx", color.red)
@@ -1870,9 +1872,6 @@ func (a *app) draw(mouse rl.Vector2) {
 		a.drawRemoteAudioMenu()
 	} else if a.openDeviceMenu >= 0 {
 		a.drawDeviceMenu(mouse)
-	}
-	if a.pttSettingsOpen {
-		a.drawPTTSettings(mouse)
 	}
 	if a.presetOverwrite >= 0 {
 		a.drawGlobalPresetModal()
@@ -2266,27 +2265,20 @@ func (a *app) radioStateLabel() string {
 }
 
 func (a *app) drawPTTSettings(mouse rl.Vector2) {
-	rl.DrawRectangle(0, 0, viewW, viewH, rl.NewColor(0, 0, 0, 190))
-	panel := rl.NewRectangle(400, 200, 800, 590)
-	rl.DrawRectangleRounded(panel, .05, 12, rl.NewColor(19, 19, 23, 255))
-	rl.DrawRectangleRoundedLines(panel, .05, 12, color.signal)
-	drawText("PTT SETTINGS", 450, 235, 30, color.text)
-	drawButton(rl.NewRectangle(1125, 225, 45, 45), "X", false)
-	drawText("KEYBOARD SHORTCUT", 500, 295, 18, color.muted)
+	drawDarkDisplay(configContentRect)
+	drawText("AJUSTES PTT", 50, 419, 26, color.text)
+	drawText("ATAJO DE TECLADO", 50, 462, 18, color.muted)
 	captureLabel := a.shortcutLabel()
 	if a.capturingPTTKey {
-		captureLabel = "PRESS A KEY OR COMBINATION…"
+		captureLabel = "PULSA UNA TECLA O COMBINACIÓN…"
 	}
-	drawButton(rl.NewRectangle(500, 330, 400, 60), captureLabel, a.capturingPTTKey)
-	drawButton(rl.NewRectangle(920, 330, 180, 60), "RESET", false)
-	drawText("Escape is always reserved for an immediate return to RX.", 500, 405, 17, color.muted)
-	drawText("BEHAVIOR", 500, 435, 18, color.muted)
-	drawModeCard(rl.NewRectangle(500, 465, 280, 105), "HOLD", "TX while the shortcut is held", a.settings.PTTMode == "hold", mouse)
-	drawModeCard(rl.NewRectangle(820, 465, 280, 105), "PTT LOCK", "Press once for TX, again for RX", a.settings.PTTMode == "lock", mouse)
-	drawText("SAFETY", 500, 610, 18, color.muted)
-	drawWrappedText("Losing focus, closing IC-RADIO or disconnecting the port automatically returns Hold mode to RX.", 500, 642, 620, 17, 26, color.text)
-	drawButton(rl.NewRectangle(500, 715, 200, 55), "CLOSE", false)
-	drawButton(rl.NewRectangle(900, 715, 200, 55), "SAVE", true)
+	drawButton(pttShortcutRect, captureLabel, a.capturingPTTKey)
+	drawButton(pttResetRect, "RESTABLECER", false)
+	drawText("Escape vuelve a RX de inmediato.", 50, 565, 17, color.muted)
+	drawText("MODO DE PULSACIÓN", 50, 619, 18, color.muted)
+	drawModeCard(pttHoldRect, "MANTENER", "TX mientras mantienes pulsado el atajo", a.settings.PTTMode == "hold", mouse)
+	drawModeCard(pttLockRect, "ENCLAVAR", "Una pulsación activa TX y otra vuelve a RX", a.settings.PTTMode == "lock", mouse)
+	drawWrappedText("En modo Mantener, perder el foco, cerrar IC-RADIO o desconectar el puerto devuelve la radio a RX.", 50, 786, 920, 17, 26, color.muted)
 }
 
 func drawModeCard(r rl.Rectangle, title, description string, selected bool, mouse rl.Vector2) {
@@ -3160,11 +3152,14 @@ func (a *app) shortcutLabel() string {
 	if a.settings.PTTShift {
 		parts += "SHIFT + "
 	}
-	key := a.settings.PTTKey
-	if key == 0 {
-		key = rl.KeySpace
+	return parts + bindingKeyName(a.effectivePTTKey())
+}
+
+func (a *app) effectivePTTKey() int32 {
+	if a.settings.PTTKey == 0 {
+		return rl.KeySpace
 	}
-	return parts + bindingKeyName(key)
+	return a.settings.PTTKey
 }
 
 func bindingKeyName(key int32) string {
@@ -3174,7 +3169,8 @@ func bindingKeyName(key int32) string {
 	if key >= rl.KeyZero && key <= rl.KeyNine {
 		return string(rune('0' + key - rl.KeyZero))
 	}
-	if key >= rl.KeyF1 && key <= rl.KeyF12 {
+	// Raylib exposes constants through F12, while its GLFW backend delivers F1–F25.
+	if key >= rl.KeyF1 && key <= rl.KeyF1+23 {
 		return fmt.Sprintf("F%d", key-rl.KeyF1+1)
 	}
 	switch key {

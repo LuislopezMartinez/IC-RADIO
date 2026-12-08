@@ -50,7 +50,7 @@ Settings are stored in `%AppData%\IC-MIC\settings.json`.
 
 ### Updates
 
-Versioned Windows portable builds check GitHub Releases at startup. Open **CFG → Check for Updates** to view the release notes and choose **Install Update**. End any transmission or SWR sweep before installing. Close the server first if it runs from the same folder. For a remote setup, run the updater on each PC whose local copy needs updating. Client settings and server settings in AppData are preserved.
+Versioned Windows portable builds check GitHub Releases at startup. Open **CFG → Actualizaciones** to view the release notes and choose **Instalar actualización**. End any transmission or SWR sweep before installing. Close the server first if it runs from the same folder. For a remote setup, run the updater on each PC whose local copy needs updating. Client settings and server settings in AppData are preserved.
 
 Build a portable release with `build-radio-windows.ps1 -Version vX.Y.Z` and attach both the generated ZIP and its `.sha256` file to the matching GitHub release. Copies installed before the updater was included need one manual upgrade to a portable build that contains it.
 
@@ -85,6 +85,15 @@ Open **CFG** to select the radio's USB COM port and the RTS or DTR line used for
 **Operación** shows the radio frequency, operating mode, filter, RX/TX state, and RF spectrum with a waterfall. Click a digit and scroll over the frequency readout to tune in that digit’s steps, with lower places rounded in the direction of the scroll. Right-click the readout for direct Hz or MHz entry and press Enter. Click the trace or waterfall to tune to a signal. Enable **PEAK** to display a per-bin peak trace that drops gradually after each pulse. Click the span control to cycle spans in Center mode. The spectrum displays the radio's **REF** level in dB when a recent CI-V reading is available. Click the meter to select a reading on the PC. In **S / Po** mode, the reading follows the radio's receive or transmit state. The meter selection on the radio's physical screen is not synchronized.
 
 **Audio** selects the existing TX and RX processing profiles. **CFG** also contains PTT settings and the Sonic Sequencer.
+
+On Windows, **CFG → Mando USB de sintonía** detects a USB dial by comparing the
+input interfaces before and after you connect it. Click **Detectar mando** with
+the dial unplugged, plug it in, then click **Comparar**. Select each action and
+turn the dial or press its button to learn the event. In **Operación**, with the
+window focused, the dial tunes in 10 Hz (Fine) or 1 kHz (Coarse) steps.
+Windows can still act on standard multimedia or keyboard events.
+The **Atajos de teclado** section can also bind the three tuning actions without
+a detected dial. It accepts single keys such as F13, F14, and F15 from a remapper.
 
 In **Operación**, use **RF POWER** to adjust the radio's output setting over CI-V. **TUNER** toggles the internal tuner and **TUNE** starts a tuning cycle. In **CFG**, **VFO INICIAL** lets you choose A, B, or manual selection when connecting.
 

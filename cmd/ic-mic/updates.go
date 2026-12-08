@@ -17,21 +17,20 @@ type updateResult struct {
 }
 
 type appUpdates struct {
-	ctx                             context.Context
-	check                           chan updateResult
-	install                         chan error
-	approve                         chan chan bool
-	progress                        atomic.Int32
-	result                          updateResult
-	open, checked, closing, restart bool
-	offset                          int
-	status                          string
+	ctx                       context.Context
+	check                     chan updateResult
+	install                   chan error
+	approve                   chan chan bool
+	progress                  atomic.Int32
+	result                    updateResult
+	checked, closing, restart bool
+	offset                    int
+	status                    string
 }
 
 var (
-	updateButton  = rl.NewRectangle(50, 395, 260, 44)
-	updateInstall = rl.NewRectangle(818, 644, 219, 45)
-	updateClose   = rl.NewRectangle(1050, 644, 169, 45)
+	updateSearch  = rl.NewRectangle(1280, 413, 270, 44)
+	updateInstall = rl.NewRectangle(1280, 812, 270, 44)
 )
 
 func (u *appUpdates) startCheck() {
@@ -77,7 +76,7 @@ func (a *app) updateReady() bool {
 	return !state.TX && !a.transmitting() && a.radio.swr.cancel == nil
 }
 
-func (a *app) updateSoftware(mouse rl.Vector2) bool {
+func (a *app) updateSoftware() bool {
 	u := &a.updates
 	select {
 	case result := <-u.check:
@@ -98,37 +97,27 @@ func (a *app) updateSoftware(mouse rl.Vector2) bool {
 		u.status = err.Error()
 	default:
 	}
-	if u.closing {
-		return true
-	}
-	if a.radio.page != pageConfig {
-		return false
-	}
-	if !u.open {
-		if !clicked(mouse, updateButton) {
-			return false
-		}
-		u.open = true
-		if !u.result.available {
-			u.startCheck()
-		}
-		return true
-	}
+	return u.closing
+}
+
+func (a *app) updateSoftwarePanel(mouse rl.Vector2) {
+	u := &a.updates
 	if u.install != nil {
-		return true
+		return
 	}
-	if clicked(mouse, updateClose) || rl.IsKeyPressed(rl.KeyEscape) {
-		u.open = false
+	if clicked(mouse, updateSearch) {
+		u.startCheck()
 	} else if u.result.available && clicked(mouse, updateInstall) {
 		if a.updateReady() {
 			u.startInstall()
 		} else {
 			u.status = "Wait until transmission and the SWR sweep have ended."
 		}
-	} else if wheel := rl.GetMouseWheelMove(); wheel != 0 {
-		u.offset = max(0, min(max(0, len(updateNotes(u.result.release.Notes))-12), u.offset-int(wheel)*3))
+	} else if rl.CheckCollisionPointRec(mouse, configContentRect) {
+		if wheel := rl.GetMouseWheelMove(); wheel != 0 {
+			u.offset = max(0, min(max(0, len(updateNotes(u.result.release.Notes))-12), u.offset-int(wheel)*3))
+		}
 	}
-	return true
 }
 
 func updateNotes(notes string) []string {
@@ -151,41 +140,33 @@ func updateNotes(notes string) []string {
 }
 
 func (u *appUpdates) draw() {
-	label := "Check for Updates"
-	if u.result.available {
-		label = "Update Available"
-	}
-	drawConsoleButton(updateButton, label, u.result.available, false)
-	if !u.open {
-		return
-	}
-	drawConsolePanel(rl.NewRectangle(360, 182, 880, 532), color.green)
-	drawText("Software Update", 389, 209, 30, color.text)
-	status := "Installed version " + update.CurrentVersion
+	drawDarkDisplay(configContentRect)
+	drawText("ACTUALIZACIONES", 50, 419, 26, color.text)
+	drawButton(updateSearch, "BUSCAR ACTUALIZACIONES", u.check != nil)
+	status := "Versión instalada " + update.CurrentVersion
 	if u.check != nil {
-		status = "Checking for updates…"
+		status = "Buscando actualizaciones…"
 	} else if u.result.err != nil {
 		status = u.result.err.Error()
 	} else if u.result.available {
-		status += "   ·   Available " + u.result.release.Version
+		status += "   ·   Disponible " + u.result.release.Version
 	} else if u.checked {
-		status += "   ·   No newer release found"
+		status += "   ·   No hay una versión más reciente"
 	}
-	drawText(ellipsis(status, 95), 389, 258, 19, color.muted)
+	drawText(ellipsis(status, 120), 50, 474, 19, color.muted)
 	if u.result.available {
 		lines := updateNotes(u.result.release.Notes)
 		for i, line := range lines[u.offset:min(len(lines), u.offset+12)] {
-			drawText(ellipsis(line, 84), 389, int32(300+i*24), 17, color.text)
+			drawText(ellipsis(line, 84), 50, int32(516+i*23), 17, color.text)
 		}
-		drawConsoleButton(updateInstall, "Install Update", false, true)
+		drawConsoleButton(updateInstall, "INSTALAR ACTUALIZACIÓN", false, true)
 	}
-	drawConsoleButton(updateClose, "Close", false, false)
 	status = u.status
 	if u.install != nil {
-		status = "Preparing update…"
+		status = "Preparando actualización…"
 		if progress := u.progress.Load(); progress >= 0 && progress < 100 {
-			status = fmt.Sprintf("Downloading… %d%%", progress)
+			status = fmt.Sprintf("Descargando… %d%%", progress)
 		}
 	}
-	drawText(ellipsis(status, 50), 389, 657, 16, color.amber)
+	drawText(ellipsis(status, 100), 50, 825, 16, color.amber)
 }

@@ -70,6 +70,10 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 		a.disconnectRadio()
 		a.settings.RemoteMode = !a.settings.RemoteMode
 		if a.settings.RemoteMode {
+			if a.configPanel == configPTT || a.configPanel == configSignal {
+				a.configPanel = configUSB
+				a.capturingPTTKey = false
+			}
 			a.stopRXMonitor()
 			a.txView.engine.Stop()
 			if a.monitor != nil {
@@ -184,7 +188,7 @@ func (a *app) drawConnectionMode() {
 }
 
 func (a *app) drawRemoteConfig() {
-	drawDarkDisplay(rl.NewRectangle(30, 96, 1540, 282))
+	drawDarkDisplay(rl.NewRectangle(30, 96, 1540, 229))
 	drawText("CONEXIÓN REMOTA", 50, 114, 28, color.text)
 	a.drawConnectionMode()
 	host, port := a.remoteTarget()
@@ -220,5 +224,5 @@ func (a *app) drawRemoteConfig() {
 	}
 	drawText("Radio RX input   "+ellipsis(devices.RXInput, 56), 50, 242, 17, color.text)
 	drawText("Radio TX output   "+ellipsis(devices.TXOutput, 56), 50, 277, 17, color.text)
-	drawText(ellipsis(a.message, 100), 50, 336, 17, color.muted)
+	drawText(ellipsis(a.message, 58), 940, 283, 17, color.muted)
 }

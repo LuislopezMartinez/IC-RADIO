@@ -117,7 +117,7 @@ func (a *app) updateSWR(mouse rl.Vector2) bool {
 		return true
 	}
 	if a.radio.page != pageOperation || a.radio.editing || a.radio.modeMenu || a.radio.bands.open ||
-		!a.radio.bands.requestAt.IsZero() || a.pttSettingsOpen || a.transmitting() {
+		!a.radio.bands.requestAt.IsZero() || a.transmitting() {
 		return false
 	}
 	if clicked(mouse, swrOverlayButton()) {
