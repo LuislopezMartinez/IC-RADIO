@@ -17,6 +17,7 @@ import (
 	audio "github.com/LuislopezMartinez/IC-DSP/audio-processing-core"
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
 	appfonts "github.com/LuislopezMartinez/IC-RADIO/assets/fonts"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/mobile"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/ptt"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/wdsp"
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -84,6 +85,7 @@ func selectEditorColors(mode string) {
 var regularFont, semiboldFont, militaryFont, displayFont rl.Font
 
 type testToneProcessor struct {
+	mobileMic        atomic.Pointer[mobile.Peer]
 	swrRunning       atomic.Bool
 	swrToneUntil     atomic.Int64
 	base             *audio.Processor
@@ -245,6 +247,10 @@ type settings struct {
 	RemoteRXOutput  string                     `json:"remote_rx_output,omitempty"`
 	RemoteTXInput   string                     `json:"remote_tx_input,omitempty"`
 	RemoteMonitor   bool                       `json:"remote_monitor_enabled,omitempty"`
+	MobileEnabled   bool                       `json:"mobile_enabled,omitempty"`
+	MobileKey       string                     `json:"mobile_key,omitempty"`
+	MobileTXInput   bool                       `json:"mobile_tx_input,omitempty"`
+	MobileRXOutput  bool                       `json:"mobile_rx_output,omitempty"`
 	DisableCIV      bool                       `json:"disable_civ"`
 	Version         int                        `json:"version"`
 	Input           string                     `json:"input"`
@@ -364,6 +370,7 @@ type app struct {
 	voiceOriginalPreview    bool
 	rxWDSP                  *wdsp.Chain
 	localRXAudio            connectedRXAudio
+	mobile                  mobileMic
 	signalTab               string
 	signalSelected          int
 	signalDrag              int
@@ -413,6 +420,9 @@ func main() {
 		}
 	}()
 	a.load()
+	a.localRXAudio.toMobile.Store(a.settings.MobileRXOutput)
+	a.startMobile()
+	defer a.stopMobile()
 	a.radio.swr.history = a.settings.SWRHistory
 	a.radio.swr.show = a.settings.SWROverlay
 	a.signalSequencer.SetCueVolume(a.settings.Signaling.RXCueVolume)
@@ -464,10 +474,13 @@ func main() {
 		rxEffective.NoiseEnabled = false
 	}
 	rxProcessor.Configure(rxEffective)
+	if a.mobile.server != nil && !a.settings.RemoteMode && a.mobileTXRouteConfigured() {
+		a.reconnectAudio()
+	}
 	if a.settings.RemoteMode {
 		a.refreshRemoteMonitor()
 	}
-	if !a.settings.RemoteMode && a.settings.RXInput != "" && a.settings.RXOutput != "" {
+	if !a.settings.RemoteMode && a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
 		if err := a.startRXMonitor(); err != nil {
 			a.message = "RX monitor: " + err.Error()
 		}
@@ -518,6 +531,7 @@ func main() {
 	for !rl.WindowShouldClose() && !a.updates.restart {
 		mouse := virtualMouse()
 		a.pollUSBDial()
+		a.updateMobile()
 		if !a.updateSoftware() {
 			a.update(mouse)
 		}
@@ -545,9 +559,9 @@ func (a *app) refreshDevices() {
 	if a.settings.RemoteMode {
 		return
 	}
-	if len(a.inputs) > 0 && len(a.outputs) > 0 {
+	if (len(a.inputs) > 0 || a.settings.MobileTXInput) && len(a.outputs) > 0 {
 		a.prepareTXPlayback()
-		if err := a.engine.Start(a.inIndex, a.outIndex); err != nil {
+		if err := a.startAudioRoute(); err != nil {
 			a.message, a.radioState = err.Error(), stateError
 		}
 	} else {
@@ -605,6 +619,9 @@ func (a *app) startRXMonitor() error {
 	if a.rxView.engine.Status().Running {
 		return nil
 	}
+	if a.settings.MobileRXOutput {
+		return a.rxView.engine.StartCapture(a.rxView.inIndex)
+	}
 	if len(a.rxView.inputs) == 0 || len(a.rxView.outputs) == 0 {
 		return fmt.Errorf("select RX input and output")
 	}
@@ -620,6 +637,9 @@ func (a *app) stopRXMonitor() {
 func (a *app) startOutputMonitor() error {
 	if a.monitor == nil {
 		return fmt.Errorf("monitor engine unavailable")
+	}
+	if a.settings.MobileRXOutput {
+		return fmt.Errorf("selecciona altavoces del PC para MON")
 	}
 	if a.rxView.outIndex < 0 || a.rxView.outIndex >= len(a.rxView.outputs) {
 		return fmt.Errorf("select the RX speakers first")
@@ -655,15 +675,12 @@ func (a *app) toggleOutputMonitor() {
 }
 
 func (a *app) reconnectAudio() {
-	if len(a.inputs) == 0 || len(a.outputs) == 0 {
-		return
-	}
-	if err := a.engine.Start(a.inIndex, a.outIndex); err != nil {
+	defer a.save()
+	if err := a.startAudioRoute(); err != nil {
 		a.message, a.radioState = err.Error(), stateError
 		return
 	}
 	if a.mode == "rx" {
-		a.settings.RXInput, a.settings.RXOutput = a.inputs[a.inIndex].Name, a.outputs[a.outIndex].Name
 		a.rxView = a.snapshotView()
 		if a.settings.MonitorEnabled {
 			if err := a.startOutputMonitor(); err != nil {
@@ -672,7 +689,7 @@ func (a *app) reconnectAudio() {
 			}
 		}
 	} else {
-		a.settings.Input, a.settings.Output = a.inputs[a.inIndex].Name, a.outputs[a.outIndex].Name
+		a.settings.Output = deviceName(a.outputs, a.outIndex)
 		a.prepareTXPlayback()
 		a.txView = a.snapshotView()
 	}
@@ -682,7 +699,6 @@ func (a *app) reconnectAudio() {
 	} else {
 		a.radioState = stateTXReady
 	}
-	a.save()
 }
 
 func (a *app) prepareTXPlayback() {
@@ -739,6 +755,17 @@ func (a *app) setTX(enabled bool) bool {
 	if a.settings.RemoteMode {
 		return a.setRemoteTX(enabled)
 	}
+	if !enabled && a.mobile.owner != nil {
+		a.stopMobileTX(false)
+		return true
+	}
+	if enabled && a.settings.MobileTXInput {
+		return a.startMobilePTTFromPC()
+	}
+	return a.setLocalTX(enabled)
+}
+
+func (a *app) setLocalTX(enabled bool) bool {
 	if !a.ptt.Connected() {
 		a.message = "Connect the PTT control first"
 		a.radioState = stateError
@@ -876,6 +903,8 @@ func (a *app) update(mouse rl.Vector2) {
 		a.signalEnding = true
 		if a.radio.txAudio.active.Load() {
 			a.stopRemoteTX()
+		} else if a.mobile.owner != nil {
+			a.stopMobileTX(true)
 		} else if a.ptt.TX() {
 			a.setTX(false)
 		}
@@ -931,20 +960,15 @@ func (a *app) update(mouse rl.Vector2) {
 	if a.settings.RemoteMode && a.updateRemoteAudio(mouse) {
 		return
 	}
-	if !a.settings.RemoteMode && clicked(mouse, audioDeviceRect(0)) && len(a.inputs) > 0 {
-		a.openDeviceMenu, a.deviceMenuScroll = 0, initialDeviceScroll(a.inIndex, len(a.inputs))
-	}
-	if !a.settings.RemoteMode && clicked(mouse, audioDeviceRect(1)) && len(a.outputs) > 0 {
-		selected, count := a.outIndex, len(a.outputs)
-		if a.mode == "rx" {
-			count++
-			if a.settings.RXFollowDefault {
-				selected = 0
-			} else {
-				selected++
+	if !a.settings.RemoteMode {
+		for selector := range 2 {
+			if clicked(mouse, audioDeviceRect(selector)) {
+				choices, selected := a.localAudioChoices(selector)
+				if len(choices) > 0 {
+					a.openDeviceMenu, a.deviceMenuScroll = selector, initialDeviceScroll(selected, len(choices))
+				}
 			}
 		}
-		a.openDeviceMenu, a.deviceMenuScroll = 1, initialDeviceScroll(selected, count)
 	}
 	for i := 0; i < 5; i++ {
 		if clicked(mouse, tabRectangle(i)) {
@@ -974,7 +998,7 @@ func (a *app) update(mouse rl.Vector2) {
 }
 
 func (a *app) updateDefaultRXOutput() {
-	if a.settings.RemoteMode || !a.settings.RXFollowDefault || time.Since(a.lastDefaultCheck) < time.Second {
+	if a.settings.RemoteMode || a.settings.MobileRXOutput || !a.settings.RXFollowDefault || time.Since(a.lastDefaultCheck) < time.Second {
 		return
 	}
 	a.lastDefaultCheck = time.Now()
@@ -1037,17 +1061,9 @@ func (a *app) updateDefaultRXOutput() {
 }
 
 func (a *app) updateDeviceMenu(mouse rl.Vector2) {
-	devices := a.inputs
 	selector := audioDeviceRect(a.openDeviceMenu)
-	includeWindowsDefault := false
-	if a.openDeviceMenu == 1 {
-		devices = a.outputs
-		includeWindowsDefault = a.mode == "rx"
-	}
-	count := len(devices)
-	if includeWindowsDefault {
-		count++
-	}
+	choices, _ := a.localAudioChoices(a.openDeviceMenu)
+	count := len(choices)
 	visible := min(8, count)
 	maxScroll := max(0, count-visible)
 	if wheel := rl.GetMouseWheelMove(); wheel != 0 {
@@ -1062,25 +1078,8 @@ func (a *app) updateDeviceMenu(mouse rl.Vector2) {
 		if rl.CheckCollisionPointRec(mouse, list) {
 			row := int((mouse.Y - list.Y - 4) / 44)
 			if row >= 0 && row < visible {
-				itemIndex := a.deviceMenuScroll + row
-				if a.openDeviceMenu == 0 {
-					a.inIndex = itemIndex
-				} else if includeWindowsDefault && itemIndex == 0 {
-					a.settings.RXFollowDefault = true
-					a.outIndex = defaultDeviceIndex(a.outputs)
-					a.defaultOutputName = deviceName(a.outputs, a.outIndex)
-					a.lastDefaultEndpointName = ""
-				} else {
-					deviceIndex := itemIndex
-					if includeWindowsDefault {
-						deviceIndex--
-						a.settings.RXFollowDefault = false
-						a.defaultOutputName = ""
-					}
-					a.outIndex = deviceIndex
-				}
+				a.selectLocalAudio(a.openDeviceMenu, choices[a.deviceMenuScroll+row])
 				a.openDeviceMenu = -1
-				a.reconnectAudio()
 			}
 			return
 		}
@@ -1093,6 +1092,9 @@ func initialDeviceScroll(selected, count int) int {
 }
 
 func (a *app) updateKeyboardPTT() {
+	if a.mobile.owner != nil && !a.mobile.pcPTT {
+		return
+	}
 	if !rl.IsWindowFocused() {
 		if a.keyPTTActive {
 			a.setTX(false)
@@ -1105,9 +1107,10 @@ func (a *app) updateKeyboardPTT() {
 	dialKey := !a.settings.USBDial.WinUSB && a.usbDial.usesKeyboard(a.settings.USBDial.Bindings)
 	if a.settings.PTTMode == "hold" {
 		down := modifiers && rl.IsKeyDown(key)
-		if down && !dialKey && !a.keyPTTActive && (!a.settings.RemoteMode || rl.IsKeyPressed(key)) {
+		networkPTT := a.settings.RemoteMode || a.settings.MobileTXInput
+		if down && !dialKey && !a.keyPTTActive && (!networkPTT || rl.IsKeyPressed(key)) {
 			a.keyPTTActive = a.setTX(true)
-			if a.settings.RemoteMode {
+			if networkPTT {
 				// A failed remote transmission requires a fresh key press.
 				a.keyPTTActive = true
 			}
@@ -1885,34 +1888,23 @@ func (a *app) drawLocalAudioSelectors(mouse rl.Vector2) {
 	if a.mode == "rx" {
 		inputLabel, outputLabel = "DESDE RADIO", "ALTAVOCES"
 	}
-	outputValue := deviceName(a.outputs, a.outIndex)
-	if a.mode == "rx" && a.settings.RXFollowDefault {
+	inputValue, outputValue := deviceName(a.inputs, a.inIndex), deviceName(a.outputs, a.outIndex)
+	if a.mode == "tx" && a.settings.MobileTXInput {
+		inputValue = a.mobileAudioLabel(androidMicrophone)
+	}
+	if a.mode == "rx" && a.settings.MobileRXOutput {
+		outputValue = a.mobileAudioLabel(androidSpeaker)
+	} else if a.mode == "rx" && a.settings.RXFollowDefault {
 		outputValue = "WINDOWS → " + outputValue
 	}
-	drawSelector(audioDeviceRect(0), inputLabel, deviceName(a.inputs, a.inIndex), mouse)
+	drawSelector(audioDeviceRect(0), inputLabel, inputValue, mouse)
 	drawSelector(audioDeviceRect(1), outputLabel, outputValue, mouse)
 }
 
 func (a *app) drawDeviceMenu(mouse rl.Vector2) {
-	devices := a.inputs
-	selected := a.inIndex
 	selector := audioDeviceRect(a.openDeviceMenu)
-	includeWindowsDefault := false
-	if a.openDeviceMenu == 1 {
-		devices, selected = a.outputs, a.outIndex
-		includeWindowsDefault = a.mode == "rx"
-		if includeWindowsDefault {
-			if a.settings.RXFollowDefault {
-				selected = 0
-			} else {
-				selected++
-			}
-		}
-	}
-	count := len(devices)
-	if includeWindowsDefault {
-		count++
-	}
+	choices, selected := a.localAudioChoices(a.openDeviceMenu)
+	count := len(choices)
 	visible := min(8, count)
 	panel := rl.NewRectangle(selector.X, 160, selector.Width, float32(visible*44+8))
 	rl.DrawRectangleRounded(panel, .04, 8, rl.NewColor(18, 18, 21, 255))
@@ -1925,17 +1917,7 @@ func (a *app) drawDeviceMenu(mouse rl.Vector2) {
 		} else if rl.CheckCollisionPointRec(mouse, item) {
 			rl.DrawRectangleRounded(item, .08, 5, rl.NewColor(42, 42, 47, 255))
 		}
-		label := "WINDOWS DEFAULT → " + deviceName(devices, defaultDeviceIndex(devices))
-		if !includeWindowsDefault || index > 0 {
-			deviceIndex := index
-			if includeWindowsDefault {
-				deviceIndex--
-			}
-			label = devices[deviceIndex].Name
-			if devices[deviceIndex].IsDefault {
-				label += "  ·  CURRENT WINDOWS DEFAULT"
-			}
-		}
+		label := choices[index].label
 		drawText(ellipsis(label, 58), int32(panel.X+20), int32(item.Y+9), 17, color.text)
 		if index == selected {
 			drawText("✓", int32(panel.X+panel.Width-45), int32(item.Y+8), 18, color.signal)
@@ -2878,7 +2860,7 @@ func virtualMouse() rl.Vector2 {
 }
 
 func deviceName(devices []audioio.Device, index int) string {
-	if len(devices) == 0 {
+	if index < 0 || index >= len(devices) {
 		return "No devices"
 	}
 	return devices[index].Name
@@ -2923,6 +2905,9 @@ func monitorRouteRisk(txInput, monitorOutput string) string {
 }
 
 func (a *app) audioRouteWarning() string {
+	if a.settings.MobileTXInput {
+		return ""
+	}
 	input := deviceName(a.txView.inputs, a.txView.inIndex)
 	output := deviceName(a.txView.outputs, a.txView.outIndex)
 	if isLoopbackDevice(input) {

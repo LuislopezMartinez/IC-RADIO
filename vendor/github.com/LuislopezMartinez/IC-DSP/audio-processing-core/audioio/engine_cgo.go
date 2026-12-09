@@ -23,6 +23,7 @@ type Engine struct {
 	processor Processor
 	status    Status
 	mono      []float32
+	source    func([]float32)
 }
 
 func New(processor Processor) (*Engine, error) {
@@ -66,19 +67,37 @@ func (e *Engine) Refresh() error {
 }
 
 func (e *Engine) Start(inputIndex, outputIndex int) error {
+	return e.start(malgo.Duplex, inputIndex, outputIndex, nil)
+}
+
+func (e *Engine) StartCapture(inputIndex int) error {
+	return e.start(malgo.Capture, inputIndex, -1, nil)
+}
+
+func (e *Engine) StartPlayback(outputIndex int, source func([]float32)) error {
+	return e.start(malgo.Playback, -1, outputIndex, source)
+}
+
+func (e *Engine) start(kind malgo.DeviceType, inputIndex, outputIndex int, source func([]float32)) error {
 	e.Stop()
-	if inputIndex < 0 || inputIndex >= len(e.inputs) || outputIndex < 0 || outputIndex >= len(e.outputs) {
+	if kind != malgo.Playback && (inputIndex < 0 || inputIndex >= len(e.inputs)) ||
+		kind != malgo.Capture && (outputIndex < 0 || outputIndex >= len(e.outputs)) {
 		return fmt.Errorf("invalid audio device")
 	}
-	config := malgo.DefaultDeviceConfig(malgo.Duplex)
+	e.source = source
+	config := malgo.DefaultDeviceConfig(kind)
 	config.SampleRate = sampleRate
 	// A 20 ms period gives small ARM systems enough scheduling margin for the
 	// UI without making interactive audio controls feel sluggish.
 	config.PeriodSizeInMilliseconds = 20
 	config.Capture.Format, config.Capture.Channels = malgo.FormatF32, 1
 	config.Playback.Format, config.Playback.Channels = malgo.FormatF32, 2
-	config.Capture.DeviceID = e.inputs[inputIndex].ID.Pointer()
-	config.Playback.DeviceID = e.outputs[outputIndex].ID.Pointer()
+	if kind != malgo.Playback {
+		config.Capture.DeviceID = e.inputs[inputIndex].ID.Pointer()
+	}
+	if kind != malgo.Capture {
+		config.Playback.DeviceID = e.outputs[outputIndex].ID.Pointer()
+	}
 	callbacks := malgo.DeviceCallbacks{Data: e.process}
 	device, err := malgo.InitDevice(e.context.Context, config, callbacks)
 	if err != nil {
@@ -105,11 +124,18 @@ func (e *Engine) process(output, input []byte, frameCount uint32) {
 		e.mono = make([]float32, frames)
 	}
 	mono := e.mono[:frames]
+	if e.source != nil {
+		e.source(mono)
+	} else if len(input) > 0 {
+		for i := range mono {
+			mono[i] = math.Float32frombits(binary.LittleEndian.Uint32(input[i*4:]))
+		}
+	} else {
+		clear(mono)
+	}
 	inPeak := float32(0)
 	inSquares := float64(0)
-	for i := 0; i < frames; i++ {
-		v := math.Float32frombits(binary.LittleEndian.Uint32(input[i*4:]))
-		mono[i] = v
+	for _, v := range mono {
 		inSquares += float64(v * v)
 		if a := abs(v); a > inPeak {
 			inPeak = a
@@ -125,9 +151,11 @@ func (e *Engine) process(output, input []byte, frameCount uint32) {
 			outPeak = a
 		}
 		outSquares += float64(v * v)
-		bits := math.Float32bits(v)
-		binary.LittleEndian.PutUint32(output[(i*2)*4:], bits)
-		binary.LittleEndian.PutUint32(output[(i*2+1)*4:], bits)
+		if len(output) > 0 {
+			bits := math.Float32bits(v)
+			binary.LittleEndian.PutUint32(output[(i*2)*4:], bits)
+			binary.LittleEndian.PutUint32(output[(i*2+1)*4:], bits)
+		}
 	}
 	e.mu.Lock()
 	e.status.InputDBFS = dbfs(inPeak)

@@ -418,6 +418,8 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 			}
 		case configUpdates:
 			a.updateSoftwarePanel(mouse)
+		case configMobile:
+			a.updateMobileConfig(mouse)
 		}
 	}
 	if a.updateConnectionMode(mouse) {
@@ -485,10 +487,11 @@ const (
 	configPTT
 	configSignal
 	configUpdates
+	configMobile
 	configSelectorY = 334
 )
 
-var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES"}
+var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES", "MICRÓFONO ANDROID"}
 var configContentRect = rl.NewRectangle(30, 385, 1540, 490)
 
 func configSelector(index int) rl.Rectangle {
@@ -513,6 +516,9 @@ func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
 		}
 		if clicked(mouse, configSelector(index)) {
 			a.configPanel = panel
+			if panel == configMobile {
+				a.refreshMobileAddresses()
+			}
 			a.capturingPTTKey = false
 			a.signalDrag = -1
 			return true
@@ -544,6 +550,8 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 		a.drawSignalEditor(mouse)
 	case configUpdates:
 		a.updates.draw()
+	case configMobile:
+		a.drawMobileConfig()
 	default:
 		a.drawUSBDialConfig()
 	}

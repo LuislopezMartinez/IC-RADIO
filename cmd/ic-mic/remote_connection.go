@@ -84,7 +84,7 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 		} else {
 			a.switchMode("tx")
 			a.reconnectAudio()
-			if a.settings.RXInput != "" && a.settings.RXOutput != "" {
+			if a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
 				if err := a.startRXMonitor(); err != nil {
 					a.message = "RX monitor: " + err.Error()
 				}

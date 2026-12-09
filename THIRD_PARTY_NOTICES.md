@@ -40,3 +40,12 @@ The DXCC entity-to-country-code mapping comes from
 [K0SWE's DXCC JSON](https://github.com/k0swe/dxcc-json) under the
 [Apache License 2.0](internal/dxcluster/data/dxcc-LICENSE.txt).
 Flag PNGs come from [Flagpedia](https://flagpedia.net/download/api).
+
+## QR pairing
+
+The Windows QR encoder uses [go-qrcode](https://github.com/skip2/go-qrcode).
+The [MIT license](THIRD_PARTY_LICENSES/go-qrcode/LICENSE) is included.
+
+The Android scanner uses [ZXing Android Embedded](https://github.com/journeyapps/zxing-android-embedded)
+and [ZXing](https://github.com/zxing/zxing), both under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).

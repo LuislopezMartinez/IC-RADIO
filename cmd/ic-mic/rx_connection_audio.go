@@ -6,11 +6,14 @@ import (
 
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/mobile"
 )
 
 type connectedRXAudio struct {
-	enabled atomic.Bool
-	dsp     audioio.Processor
+	enabled  atomic.Bool
+	toMobile atomic.Bool
+	dsp      audioio.Processor
+	mobile   atomic.Pointer[mobile.Server]
 }
 
 func (p *connectedRXAudio) Process(samples []float32) {
@@ -19,6 +22,9 @@ func (p *connectedRXAudio) Process(samples []float32) {
 		return
 	}
 	p.dsp.Process(samples)
+	if server := p.mobile.Load(); server != nil && p.toMobile.Load() {
+		server.PublishRX(samples)
+	}
 }
 
 func radioRXAudioReady(state civ.State) bool {

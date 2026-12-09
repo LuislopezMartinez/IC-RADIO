@@ -1,14 +1,12 @@
-# IC-RADIO v0.19.0
+# IC-RADIO v0.20.0 | Icom IC-7300 / IC-7300MK2
 
-Windows console for local USB CI-V and remote LAN control of the Icom IC-7300 and IC-7300MK2.
+## Novedades
 
-## Highlights
+- La app IC-RADIO para Android 0.4.1 permite escuchar la recepción, usar el micrófono del móvil y accionar el PTT desde la misma red local. La consola Windows aplica los perfiles de audio RX y TX.
+- Las rutas de audio RX y TX se seleccionan por separado. El PTT del móvil usa el modo **MANTENER** o **ENCLAVAR** configurado en la consola y muestra TX cuando la emisora lo confirma.
+- El emparejamiento se puede hacer por QR o introduciendo la IP, el puerto y la clave. La app intenta recuperar una conexión interrumpida y la consola libera el PTT si se pierde el enlace o el flujo del micrófono durante TX.
 
-- Read the LiebeWH USB dial (`1189:8890`) through WinUSB on multimedia interface `MI_04`. This mode requires associating WinUSB with that interface in Windows so the dial can tune without changing the system volume.
-- Use the displayed **PASO** value for USB dial and keyboard tuning. The assigned button alternates the same control between 10 Hz and 1 kHz.
-- Add an optional foreground volume-command block for standard HID mode. Its effectiveness depends on how Windows routes the device's multimedia events.
-- Run the double-click build launcher with a per-user toolchain, including when Go and GCC are absent from the Explorer process's PATH.
+## Descargas
 
-## Download
-
-Extract `IC-RADIO-Windows-x64-v0.19.0.zip` and run `ic-radio.exe`. Keep the `runtime` folder and updater alongside the executables. To update an existing portable build, open **CFG → Actualizaciones**.
+- **Windows x64.** Extrae `IC-RADIO-Windows-x64-v0.20.0.zip` y ejecuta `ic-radio.exe`. Conserva la carpeta `runtime` y el actualizador junto a los ejecutables. También puedes actualizar desde **CFG → Actualizaciones**.
+- **Android 8 o posterior.** Instala `IC-RADIO-Android-v0.4.1.apk`, firmado con la clave de depuración. Para usarlo, conecta la emisora por USB al PC y selecciona el modo **Local** en IC-RADIO. Conecta el PC y el móvil a la misma LAN de confianza, activa **CFG → MICRÓFONO ANDROID** y escanea el QR desde la app.

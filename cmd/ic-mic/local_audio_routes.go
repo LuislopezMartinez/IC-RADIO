@@ -1,0 +1,115 @@
+package main
+
+const (
+	androidMicrophone = "Micrófono Android (red)"
+	androidSpeaker    = "Altavoz Android (red)"
+)
+
+type localAudioChoice struct {
+	label         string
+	index         int
+	mobile        bool
+	followWindows bool
+}
+
+func (a *app) mobileAudioLabel(name string) string {
+	if a.mobilePeer() == nil {
+		return name + " · DESCONECTADO"
+	}
+	return name
+}
+
+func (a *app) localAudioChoices(selector int) ([]localAudioChoice, int) {
+	input := selector == 0
+	devices, physicalIndex := a.outputs, a.outIndex
+	if input {
+		devices, physicalIndex = a.inputs, a.inIndex
+	}
+	var choices []localAudioChoice
+	selected := -1
+	if a.mode == "rx" && !input {
+		if len(devices) != 0 {
+			choices = append(choices, localAudioChoice{
+				label: "WINDOWS DEFAULT → " + deviceName(devices, defaultDeviceIndex(devices)),
+				index: defaultDeviceIndex(devices), followWindows: true,
+			})
+			if a.settings.RXFollowDefault && !a.settings.MobileRXOutput {
+				selected = 0
+			}
+		}
+		if a.settings.MobileRXOutput {
+			selected = len(choices)
+		}
+		choices = append(choices, localAudioChoice{label: a.mobileAudioLabel(androidSpeaker), mobile: true})
+	}
+	if a.mode == "tx" && input {
+		if a.settings.MobileTXInput {
+			selected = len(choices)
+		}
+		choices = append(choices, localAudioChoice{label: a.mobileAudioLabel(androidMicrophone), mobile: true})
+	}
+	for index, device := range devices {
+		if selected == -1 && index == physicalIndex {
+			selected = len(choices)
+		}
+		label := device.Name
+		if device.IsDefault {
+			label += "  ·  CURRENT WINDOWS DEFAULT"
+		}
+		choices = append(choices, localAudioChoice{label: label, index: index})
+	}
+	return choices, selected
+}
+
+func (a *app) selectLocalAudio(selector int, choice localAudioChoice) {
+	if a.mobile.owner != nil || choice.mobile && a.transmitting() {
+		a.message = "Vuelve a RX antes de cambiar la ruta de audio Android."
+		return
+	}
+	if selector == 0 {
+		if a.mode == "tx" {
+			a.settings.MobileTXInput = choice.mobile
+		}
+		if !choice.mobile {
+			a.inIndex = choice.index
+		}
+	} else if a.mode == "rx" {
+		a.settings.MobileRXOutput = choice.mobile
+		a.settings.RXFollowDefault = choice.followWindows
+		a.defaultOutputName = ""
+		if !choice.mobile {
+			a.outIndex = choice.index
+		}
+		if choice.followWindows {
+			a.defaultOutputName = deviceName(a.outputs, a.outIndex)
+			a.lastDefaultEndpointName = ""
+		}
+		if choice.mobile && a.monitor != nil {
+			a.monitor.Stop()
+			a.settings.MonitorEnabled = false
+		}
+	} else {
+		a.outIndex = choice.index
+	}
+	a.reconnectAudio()
+}
+
+func (a *app) startAudioRoute() error {
+	a.localRXAudio.toMobile.Store(a.settings.MobileRXOutput)
+	switch {
+	case a.mode == "rx" && a.settings.MobileRXOutput:
+		return a.engine.StartCapture(a.inIndex)
+	case a.mode == "tx" && a.settings.MobileTXInput:
+		return a.engine.StartPlayback(a.outIndex, a.txSignal.fillMobileMic)
+	default:
+		return a.engine.Start(a.inIndex, a.outIndex)
+	}
+}
+
+func (p *testToneProcessor) fillMobileMic(samples []float32) {
+	if peer := p.mobileMic.Load(); peer != nil {
+		peer.FillMic(samples)
+	} else {
+		clear(samples)
+	}
+}

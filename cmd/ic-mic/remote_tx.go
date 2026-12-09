@@ -22,7 +22,7 @@ type remoteTX struct {
 }
 
 func (a *app) transmitting() bool {
-	return a.ptt.TX() || a.radio.txAudio.active.Load()
+	return a.ptt.TX() || a.radio.txAudio.active.Load() || a.mobile.owner != nil
 }
 
 func (a *app) monitorEnabled() bool {
