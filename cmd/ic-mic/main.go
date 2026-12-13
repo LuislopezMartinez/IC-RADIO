@@ -855,6 +855,11 @@ func (a *app) setLocalTX(enabled bool) bool {
 
 func (a *app) update(mouse rl.Vector2) {
 	state, _ := a.radio.snapshot()
+	if a.radio.remote != nil {
+		if message := a.radio.remote.TakeCommandError(); message != "" {
+			a.message = message
+		}
+	}
 	a.localRXAudio.enabled.Store(!a.settings.RemoteMode && !a.ptt.TX() && radioRXAudioReady(state))
 	a.updateRemoteTX()
 	if a.updateVFOEqualize(mouse, state) {
@@ -862,6 +867,7 @@ func (a *app) update(mouse rl.Vector2) {
 	}
 	if a.radio.txAudio.active.Load() && !rl.IsWindowFocused() {
 		a.stopRemoteTX()
+		a.message = "PTT remoto liberado al perder el foco de la ventana"
 	}
 	if a.updateSWR(mouse) {
 		return
@@ -1125,10 +1131,10 @@ func (a *app) updateKeyboardPTT() {
 }
 
 var (
-	pttShortcutRect = rl.NewRectangle(50, 494, 400, 60)
-	pttResetRect    = rl.NewRectangle(470, 494, 180, 60)
-	pttHoldRect     = rl.NewRectangle(50, 651, 350, 105)
-	pttLockRect     = rl.NewRectangle(420, 651, 350, 105)
+	pttShortcutRect = rl.NewRectangle(88, 548, 600, 60)
+	pttResetRect    = rl.NewRectangle(88, 633, 225, 48)
+	pttHoldRect     = rl.NewRectangle(787, 524, 719, 105)
+	pttLockRect     = rl.NewRectangle(787, 647, 719, 105)
 )
 
 func (a *app) updatePTTSettings(mouse rl.Vector2) {
@@ -2249,38 +2255,45 @@ func (a *app) radioStateLabel() string {
 }
 
 func (a *app) drawPTTSettings(mouse rl.Vector2) {
-	drawDarkDisplay(configContentRect)
-	drawText("AJUSTES PTT", 50, 419, 26, color.text)
-	drawText("ATAJO DE TECLADO", 50, 462, 18, color.muted)
+	drawConfigCard(configContentRect)
+	drawText("Ajustes PTT", 64, 413, 31, configText)
+	drawConfigCard(rl.NewRectangle(64, 471, 650, 337))
+	drawConfigCard(rl.NewRectangle(763, 471, 767, 337))
+	drawText("Atajo de teclado", 88, 496, 22, configText)
 	captureLabel := a.shortcutLabel()
 	if a.capturingPTTKey {
 		captureLabel = "PULSA UNA TECLA O COMBINACIÓN…"
 	}
 	drawButton(pttShortcutRect, captureLabel, a.capturingPTTKey)
-	drawButton(pttResetRect, "RESTABLECER", false)
-	drawText("Escape vuelve a RX de inmediato.", 50, 565, 17, color.muted)
-	drawText("MODO DE PULSACIÓN", 50, 619, 18, color.muted)
+	drawConfigButton(pttResetRect, "RESTABLECER", false,
+		!slices.Contains(a.settings.USBDial.Keys[:], int32(rl.KeySpace)), false)
+	drawText("Escape vuelve a RX de inmediato.", 88, 716, 17, configMuted)
+	drawText("Modo de pulsación", 787, 491, 22, configText)
 	drawModeCard(pttHoldRect, "MANTENER", "TX mientras mantienes pulsado el atajo", a.settings.PTTMode == "hold", mouse)
 	drawModeCard(pttLockRect, "ENCLAVAR", "Una pulsación activa TX y otra vuelve a RX", a.settings.PTTMode == "lock", mouse)
-	drawWrappedText("En modo Mantener, perder el foco, cerrar IC-RADIO o desconectar el puerto devuelve la radio a RX.", 50, 786, 920, 17, 26, color.muted)
+	drawWrappedText("En modo Mantener, al perder el foco la radio vuelve a RX.", 787, 769, 700, 16, 21, configMuted)
 }
 
 func drawModeCard(r rl.Rectangle, title, description string, selected bool, mouse rl.Vector2) {
 	fill := color.panel2
 	if selected {
-		fill = rl.NewColor(67, 19, 28, 255)
-	} else if rl.CheckCollisionPointRec(mouse, r) {
-		fill = rl.NewColor(35, 35, 39, 255)
+		fill = rl.NewColor(21, 64, 76, 255)
+	}
+	if rl.CheckCollisionPointRec(mouse, r) {
+		fill = mix(fill, configAccent, .20)
+		if rl.IsMouseButtonDown(rl.MouseLeftButton) {
+			r.Y += 2
+		}
 	}
 	rl.DrawRectangleRounded(r, .12, 8, fill)
-	border := color.border
+	border := configEdge
 	if selected {
-		border = color.signal
+		border = configAccent
 	}
 	rl.DrawRectangleRoundedLines(r, .12, 8, border)
 	rl.DrawCircle(int32(r.X+28), int32(r.Y+31), 8, border)
 	if selected {
-		rl.DrawCircle(int32(r.X+28), int32(r.Y+31), 4, color.signal)
+		rl.DrawCircle(int32(r.X+28), int32(r.Y+31), 4, configAccent)
 	}
 	drawText(title, int32(r.X+48), int32(r.Y+17), 21, color.text)
 	drawWrappedText(description, int32(r.X+20), int32(r.Y+59), int32(r.Width-40), 15, 22, color.muted)
@@ -2746,6 +2759,10 @@ func drawSectionToggle(enabled bool) {
 }
 
 func drawButton(r rl.Rectangle, label string, active bool) {
+	if drawingConfig {
+		drawConfigButton(r, label, active, true, false)
+		return
+	}
 	fill := color.panel2
 	border := editorColor.outline
 	textColor := color.text

@@ -237,8 +237,9 @@ func (a *app) updateDialBindings(mouse rl.Vector2, bindings *[3]usbEvent) {
 
 func (a *app) drawUSBDialConfig() {
 	d := &a.usbDial
-	drawDarkDisplay(configContentRect)
-	drawText("MANDO USB DE SINTONÍA", 50, 419, 26, color.text)
+	drawConfigCard(configContentRect)
+	drawText("Mando USB de sintonía", 64, 413, 31, configText)
+	rl.DrawLine(64, 665, 1532, 665, configEdge)
 	a.drawTuningKeys()
 	if runtime.GOOS == "windows" {
 		label := "USAR WINUSB · LIEBEWH"
@@ -280,9 +281,7 @@ func (a *app) drawUSBDialConfig() {
 		detect, clearLabel = "COMPARAR", "CANCELAR"
 	}
 	drawButton(usbDetectRect, detect, d.baseline != nil)
-	if len(d.paths) != 0 || d.baseline != nil {
-		drawButton(usbClearRect, clearLabel, false)
-	}
+	drawConfigButton(usbClearRect, clearLabel, false, len(d.paths) != 0 || d.baseline != nil, false)
 	deviceLabel := "Sin mando asignado"
 	captureLabel := "Uso exclusivo: sin verificar"
 	if len(d.paths) != 0 {

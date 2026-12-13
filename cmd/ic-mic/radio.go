@@ -302,7 +302,9 @@ func (a *app) drawNavigation() {
 	}
 	if a.radio.remote != nil && !online {
 		state = "REMOTO · SIN CI-V"
-		if radioState.Error == remote.PasswordError {
+		if a.radio.remote.Connecting() {
+			state, shade, fill = "CONECTANDO", color.amber, rl.NewColor(48, 34, 12, 255)
+		} else if radioState.Error == remote.PasswordError {
 			state = "CLAVE INCORRECTA"
 		} else if radioState.Error != "" {
 			state = "SIN RESPUESTA"
@@ -403,6 +405,9 @@ func (a *app) civAddress() byte {
 
 func (a *app) updateRadioConfig(mouse rl.Vector2) {
 	r := &a.radio
+	if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
+		configPress, configPressUntil = mouse, time.Now().Add(130*time.Millisecond)
+	}
 	if !r.editing && r.remoteEdit == 0 {
 		if a.updateConfigSelectors(mouse) {
 			return
@@ -444,14 +449,14 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 		return
 	}
 	if a.ptt.Connected() {
-		if clicked(mouse, configControl(710, 270)) {
+		if clicked(mouse, configConnect) {
 			a.disconnectRadio()
 		}
 	} else {
-		if clicked(mouse, configControl(50, 270)) && len(a.ports) > 0 {
+		if len(a.ports) > 0 && clicked(mouse, configCOM) {
 			a.comIndex = (a.comIndex + 1) % len(a.ports)
 		}
-		if clicked(mouse, configControl(270, 270)) {
+		if clicked(mouse, configSearchPorts) {
 			a.ports = ptt.Ports()
 			a.comIndex = 0
 			for i, port := range a.ports {
@@ -460,20 +465,20 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 				}
 			}
 		}
-		if clicked(mouse, configControl(490, 270)) {
+		if clicked(mouse, configPTTLine) {
 			if a.line == ptt.RTS {
 				a.line = ptt.DTR
 			} else {
 				a.line = ptt.RTS
 			}
 		}
-		if clicked(mouse, configControl(710, 270)) {
+		if len(a.ports) > 0 && clicked(mouse, configConnect) {
 			a.connectPTT()
 		}
-		if clicked(mouse, configControl(50, 183)) {
+		if clicked(mouse, configCIVAddress) {
 			r.editing, r.input = true, fmt.Sprintf("%02X", a.civAddress())
 		}
-		if clicked(mouse, configControl(270, 183)) {
+		if clicked(mouse, configCIVToggle) {
 			a.settings.DisableCIV = !a.settings.DisableCIV
 			a.save()
 		}
@@ -488,18 +493,32 @@ const (
 	configSignal
 	configUpdates
 	configMobile
-	configSelectorY = 334
+	configSelectorY = 326
 )
 
 var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES", "MICRÓFONO ANDROID"}
-var configContentRect = rl.NewRectangle(30, 385, 1540, 490)
+var configContentRect = rl.NewRectangle(36, 389, 1528, 486)
+
+var (
+	configCOM         = configControl(64, 178)
+	configCIVAddress  = configControl(293, 178)
+	configCIVToggle   = configControl(522, 178)
+	configPTTLine     = configControl(751, 178)
+	configSearchPorts = configControl(1094, 240)
+	configConnect     = configControl(1325, 240)
+	configOnTop       = configControl(1359, configSelectorY)
+)
 
 func configSelector(index int) rl.Rectangle {
-	return configControl(30+220*float32(index), configSelectorY)
+	return configControl(36+219*float32(index), configSelectorY)
+}
+
+func (a *app) configPanelEnabled(panel configPanel) bool {
+	return !a.settings.RemoteMode || panel != configPTT && panel != configSignal
 }
 
 func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
-	if clicked(mouse, configControl(1365, configSelectorY)) {
+	if clicked(mouse, configOnTop) {
 		a.settings.AlwaysOnTop = !a.settings.AlwaysOnTop
 		if a.settings.AlwaysOnTop {
 			rl.SetWindowState(rl.FlagWindowTopmost)
@@ -511,7 +530,7 @@ func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
 	}
 	for index := range configPanelLabels {
 		panel := configPanel(index)
-		if (panel == configPTT || panel == configSignal) && a.settings.RemoteMode {
+		if !a.configPanelEnabled(panel) {
 			continue
 		}
 		if clicked(mouse, configSelector(index)) {
@@ -530,6 +549,8 @@ func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
 func configControl(x, y float32) rl.Rectangle { return rl.NewRectangle(x, y, 205, 44) }
 
 func (a *app) drawRadioConfig(mouse rl.Vector2) {
+	configMouse, drawingConfig = mouse, true
+	defer func() { drawingConfig = false }()
 	if a.settings.RemoteMode {
 		a.drawRemoteConfig()
 	} else {
@@ -537,19 +558,25 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 	}
 	for index, label := range configPanelLabels {
 		panel := configPanel(index)
-		if (panel == configPTT || panel == configSignal) && a.settings.RemoteMode {
-			continue
+		rect := configSelector(index)
+		enabled := a.configPanelEnabled(panel)
+		drawConfigButton(rect, label, a.configPanel == panel, enabled && !a.radio.editing && a.radio.remoteEdit == 0, false)
+		if !enabled && rl.CheckCollisionPointRec(mouse, rect) {
+			drawText("Solo en modo local", 1152, 337, 16, configMuted)
 		}
-		drawButton(configSelector(index), label, a.configPanel == panel)
 	}
-	drawButton(configControl(1365, configSelectorY), "SIEMPRE VISIBLE", a.settings.AlwaysOnTop)
+	onTop := "FIJAR VENTANA"
+	if a.settings.AlwaysOnTop {
+		onTop = "VENTANA FIJADA"
+	}
+	drawConfigButton(configOnTop, onTop, a.settings.AlwaysOnTop, !a.radio.editing && a.radio.remoteEdit == 0, false)
 	switch a.configPanel {
 	case configPTT:
 		a.drawPTTSettings(mouse)
 	case configSignal:
 		a.drawSignalEditor(mouse)
 	case configUpdates:
-		a.updates.draw()
+		a.updates.draw(a.updateReady())
 	case configMobile:
 		a.drawMobileConfig()
 	default:
@@ -558,30 +585,46 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 }
 
 func (a *app) drawLocalConfig() {
-	drawDarkDisplay(rl.NewRectangle(30, 96, 1540, 229))
+	drawConfigCard(configConnectionCard)
 	a.drawConnectionMode()
-	drawText("CONEXIÓN IC-7300", 50, 114, 28, color.text)
-	drawText("CI-V USB 115200 · Unlink from [REMOTE]", 50, 152, 19, color.muted)
+	drawText("Conexión USB", 64, 110, 30, configText)
+	for i, label := range []string{"PUERTO SERIE", "DIRECCIÓN CI-V", "CONTROL DE RADIO", "LÍNEA PTT"} {
+		drawText(label, int32(64+229*i), 150, 16, configMuted)
+	}
+	connected := a.ptt.Connected()
+	editable := !connected && !a.radio.editing
 	address := fmt.Sprintf("%02X", a.civAddress())
 	if a.radio.editing {
 		address = a.radio.input + "_"
 	}
-	drawButton(configControl(50, 183), "CI-V  "+address+"h", a.radio.editing)
-	drawButton(configControl(270, 183), "CI-V USB", !a.settings.DisableCIV)
-	drawText("VFO INICIAL  A", 500, 193, 21, color.text)
+	drawConfigButton(configCIVAddress, address+"h", a.radio.editing, !connected, false)
+	control := "CI-V DESACTIVADO"
+	if !a.settings.DisableCIV {
+		control = "CI-V ACTIVO"
+	}
+	drawConfigButton(configCIVToggle, control, !a.settings.DisableCIV, editable, false)
 	port := "SIN PUERTOS"
 	if len(a.ports) > 0 {
 		port = a.ports[a.comIndex].Name
 	}
-	drawButton(configControl(50, 270), port, false)
-	drawButton(configControl(270, 270), "BUSCAR PUERTOS", false)
-	drawButton(configControl(490, 270), "PTT  "+string(a.line), false)
+	drawConfigButton(configCOM, port, false, editable && len(a.ports) > 0, false)
+	drawConfigButton(configSearchPorts, "BUSCAR PUERTOS", false, editable, false)
+	drawConfigButton(configPTTLine, string(a.line), false, editable, false)
 	label := "CONECTAR"
-	if a.ptt.Connected() {
+	if connected {
 		label = "DESCONECTAR"
 	}
-	drawButton(configControl(710, 270), label, a.ptt.Connected())
-	drawText(ellipsis(a.message, 78), 720, 198, 17, color.muted)
+	drawConfigButton(configConnect, label, false, !a.radio.editing && (connected || len(a.ports) > 0), !connected)
+	if connected {
+		drawConfigStatus(64, 237, "PUERTO ABIERTO", configAccent)
+	} else {
+		drawConfigStatus(64, 237, "USB DESCONECTADO", configMuted)
+	}
+	message := a.message
+	if a.radio.editing {
+		message = "Intro para guardar · Esc para cancelar"
+	}
+	drawText(ellipsis(message, 85), 64, 269, 17, configMuted)
 }
 
 func (r *radioPanel) collectInput(allowed string, limit int) {
@@ -955,7 +998,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	drawMonitorButton(operationMonitor(), a.monitorEnabled())
 	drawConsoleButton(operationReset(), "RESET SAFE", a.txSignal.safetyActive.Load(), false)
 	if msg := a.message; msg != "" {
-		drawText(ellipsis(msg, 100), 565, 865, 13, color.muted)
+		drawText(ellipsis(msg, 100), 565, 852, 15, color.muted)
 	}
 	if r.modeMenu {
 		drawDarkDisplay(rl.NewRectangle(37, 181, 329, 133))

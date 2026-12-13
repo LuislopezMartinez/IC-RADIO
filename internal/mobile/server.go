@@ -36,8 +36,10 @@ const (
 
 const (
 	maxPCM       = 4096
-	audioTimeout = 500 * time.Millisecond
+	audioTimeout = 1250 * time.Millisecond
 )
+
+var micClockStart = time.Now()
 
 type Server struct {
 	listener net.Listener
@@ -236,18 +238,18 @@ func (p *Peer) receiveMic(data []byte) {
 		p.mic = p.mic[:0]
 	}
 	p.mic = append(p.mic, data...)
-	p.lastMic.Store(time.Now().UnixNano())
+	p.lastMic.Store(int64(time.Since(micClockStart)))
 }
 
 func (p *Peer) ResetMic() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.mic = p.mic[:0]
-	p.lastMic.Store(time.Now().UnixNano())
+	p.lastMic.Store(int64(time.Since(micClockStart)))
 }
 
 func (p *Peer) MicExpired() bool {
-	return time.Since(time.Unix(0, p.lastMic.Load())) > audioTimeout
+	return time.Since(micClockStart)-time.Duration(p.lastMic.Load()) > audioTimeout
 }
 
 func (p *Peer) HasMic() bool {

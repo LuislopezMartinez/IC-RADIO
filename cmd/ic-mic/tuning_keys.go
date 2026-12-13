@@ -59,14 +59,14 @@ func (a *app) updateTuningKeys(mouse rl.Vector2) {
 
 func (a *app) drawTuningKeys() {
 	d := &a.usbDial
-	drawText("ATAJOS DE TECLADO", 50, 686, 24, color.text)
+	drawText("Atajos de teclado", 50, 686, 24, configText)
 	for index, action := range usbActions {
 		key := a.settings.USBDial.Keys[index]
 		label := "ASIGNAR"
 		if key != 0 {
 			label = bindingKeyName(key)
-			drawButton(clearTuningKeyRect(index), "BORRAR", false)
 		}
+		drawConfigButton(clearTuningKeyRect(index), "BORRAR", false, key != 0, false)
 		learning := d.keyLearning == index+1
 		if learning {
 			label = "PULSA UNA TECLA"

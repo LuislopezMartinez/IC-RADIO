@@ -1,12 +1,13 @@
-# IC-RADIO v0.20.0 | Icom IC-7300 / IC-7300MK2
+# IC-RADIO v0.21.0 | Icom IC-7300 / IC-7300MK2
 
 ## Novedades
 
-- La app IC-RADIO para Android 0.4.1 permite escuchar la recepción, usar el micrófono del móvil y accionar el PTT desde la misma red local. La consola Windows aplica los perfiles de audio RX y TX.
-- Las rutas de audio RX y TX se seleccionan por separado. El PTT del móvil usa el modo **MANTENER** o **ENCLAVAR** configurado en la consola y muestra TX cuando la emisora lo confirma.
-- El emparejamiento se puede hacer por QR o introduciendo la IP, el puerto y la clave. La app intenta recuperar una conexión interrumpida y la consola libera el PTT si se pierde el enlace o el flujo del micrófono durante TX.
+- Android 0.4.2 mejora la gestión de la conexión y la cancelación del PTT. La consola comprueba que la emisora confirma TX por CI-V y libera el PTT si deja de recibir esa confirmación.
+- El control remoto por LAN descarta órdenes caducadas y muestra errores de ejecución en la consola. El servidor cierra el puerto serie si falla la liberación del PTT.
+- La pantalla **CFG** reorganiza los ajustes de conexión, PTT, mando USB y actualizaciones. El panel del micrófono Android permite mostrar o copiar la clave de emparejamiento.
+- La guía de Android incluye los ajustes de **USB SEND** y **MOD Input** para el IC-7300MK2.
 
 ## Descargas
 
-- **Windows x64.** Extrae `IC-RADIO-Windows-x64-v0.20.0.zip` y ejecuta `ic-radio.exe`. Conserva la carpeta `runtime` y el actualizador junto a los ejecutables. También puedes actualizar desde **CFG → Actualizaciones**.
-- **Android 8 o posterior.** Instala `IC-RADIO-Android-v0.4.1.apk`, firmado con la clave de depuración. Para usarlo, conecta la emisora por USB al PC y selecciona el modo **Local** en IC-RADIO. Conecta el PC y el móvil a la misma LAN de confianza, activa **CFG → MICRÓFONO ANDROID** y escanea el QR desde la app.
+- **Windows x64.** Extrae `IC-RADIO-Windows-x64-v0.21.0.zip` y ejecuta `ic-radio.exe`. Conserva la carpeta `runtime` y el actualizador junto a los ejecutables. También puedes actualizar desde **CFG → Actualizaciones**.
+- **Android 8 o posterior.** Instala `IC-RADIO-Android-v0.4.2.apk`, firmado con la clave de depuración. Usa la consola en modo **Local**, conecta el PC y el móvil a la misma LAN de confianza y escanea el QR de **CFG → MICRÓFONO ANDROID**.

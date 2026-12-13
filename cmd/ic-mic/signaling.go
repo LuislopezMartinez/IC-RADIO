@@ -532,7 +532,7 @@ func signalPianoBlackKeys() []signalBlackKey {
 }
 
 func (a *app) drawSignalEditor(mouse rl.Vector2) {
-	drawInsetPanel(configContentRect, .025)
+	drawConfigCard(configContentRect)
 	drawMilitaryText("SONIC SEQUENCER", 50, 402, 28, color.text)
 	startTab := rl.NewRectangle(340, 397, 315, 52)
 	endTab := rl.NewRectangle(665, 397, 315, 52)
@@ -542,7 +542,11 @@ func (a *app) drawSignalEditor(mouse rl.Vector2) {
 	if a.signalTab == "end" {
 		enabled = a.settings.Signaling.EndEnabled
 	}
-	drawButton(rl.NewRectangle(990, 397, 125, 52), "ACTIVO", enabled)
+	state := "INACTIVO"
+	if enabled {
+		state = "ACTIVO"
+	}
+	drawButton(rl.NewRectangle(990, 397, 125, 52), state, enabled)
 	sequenceHelp := "PRIMERO SUENA ESTA MELODÍA · DESPUÉS SE ABRE EL MICRÓFONO"
 	if a.signalTab == "end" {
 		sequenceHelp = "PRIMERO SE CIERRA EL MICRÓFONO · DESPUÉS SUENA ESTA MELODÍA"
@@ -555,18 +559,12 @@ func (a *app) drawSignalEditor(mouse rl.Vector2) {
 	for i, block := range blocks {
 		a.drawSignalBlock(signalBlockRect(i, len(blocks)), block, i == a.signalSelected)
 	}
-	drawButton(rl.NewRectangle(60, 520, 100, 102), func() string {
-		if a.signalTab == "end" {
-			return "MIC OFF"
-		}
-		return "PTT ON"
-	}(), false)
-	drawButton(rl.NewRectangle(1020, 520, 80, 102), func() string {
-		if a.signalTab == "end" {
-			return "RX"
-		}
-		return "HABLA"
-	}(), true)
+	startLabel, endLabel := "PTT ON", "HABLA"
+	if a.signalTab == "end" {
+		startLabel, endLabel = "MIC OFF", "RX"
+	}
+	drawConsoleText(semiboldFont, startLabel, rl.NewRectangle(60, 520, 100, 102), 17, configMuted)
+	drawConsoleText(semiboldFont, endLabel, rl.NewRectangle(1020, 520, 80, 102), 17, configAccent)
 	if len(blocks) == 0 {
 		drawCentered("SUELTA AQUÍ TU PRIMER SONIDO", track, 21, color.muted, 0)
 	}
@@ -578,8 +576,9 @@ func (a *app) drawSignalEditor(mouse rl.Vector2) {
 		rl.DrawRectangleRounded(r, .22, 8, fill)
 		drawCentered(item.label, r, 17, rl.NewColor(12, 20, 24, 255), 0)
 	}
-	drawButton(rl.NewRectangle(48, 802, 220, 42), "PROBAR EN RX", false)
-	drawButton(rl.NewRectangle(278, 802, 165, 42), "ELIMINAR", false)
+	drawConfigButton(rl.NewRectangle(48, 802, 220, 42), "PROBAR EN RX", false, len(blocks) > 0, false)
+	drawConfigButton(rl.NewRectangle(278, 802, 165, 42), "ELIMINAR", false,
+		a.signalSelected >= 0 && a.signalSelected < len(blocks), false)
 	drawText("VOLUMEN DEL AVISO RX", 470, 797, 13, color.text)
 	drawMechanicalSlider(rl.NewRectangle(470, 829, 620, 14), (a.settings.Signaling.RXCueVolume-.04)/.36*100, controlColor.active)
 	drawText("SUAVE", 470, 812, 12, color.muted)

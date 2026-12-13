@@ -18,21 +18,29 @@ import (
 
 const mobilePort = "7301"
 
+const (
+	mobileMicStartTimeout  = 2 * time.Second
+	mobileTXConfirmTimeout = 1500 * time.Millisecond
+)
+
 type mobileMic struct {
-	server       *mobile.Server
-	owner        *mobile.Peer
-	pressed      bool
-	peer         *mobile.Peer
-	hold         bool
-	pcPTT        bool
-	usesMic      bool
-	keyed        bool
-	ending       bool
-	started      time.Time
-	addresses    []string
-	addressIndex int
-	pairingQR    [][]bool
-	listenError  string
+	server        *mobile.Server
+	owner         *mobile.Peer
+	pressed       bool
+	peer          *mobile.Peer
+	hold          bool
+	pcPTT         bool
+	usesMic       bool
+	keyed         bool
+	ending        bool
+	started       time.Time
+	confirmedTXAt time.Time
+	addresses     []string
+	addressIndex  int
+	pairingQR     [][]bool
+	listenError   string
+	showKey       bool
+	copiedUntil   time.Time
 }
 
 func (a *app) startMobile() {
@@ -73,6 +81,8 @@ func (a *app) stopMobile() {
 	m.server.Close()
 	m.server, m.peer, m.pressed = nil, nil, false
 	m.pairingQR = nil
+	m.showKey = false
+	m.copiedUntil = time.Time{}
 }
 
 func (a *app) refreshMobileAddresses() {
@@ -92,10 +102,11 @@ func (a *app) refreshMobileAddresses() {
 }
 
 var (
-	mobileToggle = configControl(55, 477)
-	mobileRetry  = configControl(280, 477)
-	mobileCopy   = configControl(55, 665)
-	mobileNextIP = configControl(280, 535)
+	mobileToggle  = configControl(64, 482)
+	mobileRetry   = configControl(287, 482)
+	mobileCopy    = configControl(316, 744)
+	mobileShowKey = configControl(89, 744)
+	mobileNextIP  = configControl(615, 591)
 )
 
 func (a *app) updateMobileConfig(mouse rl.Vector2) {
@@ -119,6 +130,9 @@ func (a *app) updateMobileConfig(mouse rl.Vector2) {
 		a.save()
 	case m.server != nil && clicked(mouse, mobileCopy):
 		rl.SetClipboardText(a.settings.MobileKey)
+		m.copiedUntil = time.Now().Add(2 * time.Second)
+	case m.server != nil && clicked(mouse, mobileShowKey):
+		m.showKey = !m.showKey
 	case m.server != nil && len(m.addresses) > 1 && clicked(mouse, mobileNextIP):
 		m.addressIndex = (m.addressIndex + 1) % len(m.addresses)
 		a.makeMobileQR()
@@ -145,43 +159,68 @@ func (a *app) makeMobileQR() {
 
 func (a *app) drawMobileConfig() {
 	m := &a.mobile
-	drawDarkDisplay(configContentRect)
-	drawText("MICRÓFONO ANDROID", 55, 414, 28, color.text)
+	drawConfigCard(configContentRect)
+	drawText("Micrófono Android", 64, 413, 31, configText)
+	drawText("Usa el móvil como entrada TX o altavoz RX por la red local.", 64, 451, 18, configMuted)
 	label := "HABILITAR"
 	if a.settings.MobileEnabled {
 		label = "DESHABILITAR"
 	}
-	drawButton(mobileToggle, label, a.settings.MobileEnabled)
+	drawConfigButton(mobileToggle, label, false, true, !a.settings.MobileEnabled)
 	if !a.settings.MobileEnabled {
-		drawText("Activa la conexión por Wi-Fi para usar el móvil como micrófono y altavoz.", 55, 549, 21, color.muted)
+		drawConfigStatus(287, 492, "SERVICIO DESACTIVADO", configMuted)
 		return
 	}
 	if m.server == nil {
 		drawButton(mobileRetry, "REINTENTAR", false)
-		drawText(ellipsis(m.listenError, 95), 55, 549, 21, color.text)
+		drawText(ellipsis(m.listenError, 110), 64, 554, 19, color.amber)
 		return
 	}
 	status := "ESPERANDO TELÉFONO"
-	if p := m.server.Peer(); p != nil && !p.Closed() {
+	tint := color.amber
+	if a.mobilePeer() != nil {
 		status = "TELÉFONO CONECTADO"
+		tint = configAccent
 	}
-	drawText(status, 280, 486, 21, color.text)
+	drawConfigStatus(287, 492, status, tint)
+	drawConfigCard(rl.NewRectangle(64, 550, 783, 264))
+	drawText("Datos de conexión", 89, 567, 22, configText)
 	address := "Sin IPv4 local detectada"
 	if len(m.addresses) > 0 {
 		address = m.addresses[m.addressIndex]
 	}
-	drawText("IP DEL PC   "+address, 55, 547, 21, color.text)
-	if len(m.addresses) > 1 {
-		drawButton(mobileNextIP, fmt.Sprintf("SIGUIENTE IP  %d/%d", m.addressIndex+1, len(m.addresses)), false)
+	drawText("IP DEL PC", 89, 607, 16, configMuted)
+	drawText(address, 203, 603, 22, configText)
+	drawText("PUERTO", 89, 650, 16, configMuted)
+	drawText(mobilePort, 203, 646, 22, configText)
+	drawText("CLAVE", 89, 693, 16, configMuted)
+	key := "********"
+	reveal := "MOSTRAR CLAVE"
+	if m.showKey {
+		key = ellipsis(a.settings.MobileKey, 43)
+		reveal = "OCULTAR CLAVE"
 	}
-	drawText("PUERTO   "+mobilePort, 55, 584, 21, color.text)
-	drawText("CLAVE   "+a.settings.MobileKey, 55, 621, 21, color.text)
-	drawButton(mobileCopy, "COPIAR CLAVE", false)
+	drawText(key, 203, 689, 22, configText)
+	ipAction := "SIGUIENTE IP"
+	if len(m.addresses) > 1 {
+		ipAction = fmt.Sprintf("SIGUIENTE IP  %d/%d", m.addressIndex+1, len(m.addresses))
+	}
+	drawConfigButton(mobileNextIP, ipAction, false, len(m.addresses) > 1, false)
+	drawConfigButton(mobileShowKey, reveal, m.showKey, true, false)
+	copyLabel := "COPIAR CLAVE"
+	copied := time.Now().Before(m.copiedUntil)
+	if copied {
+		copyLabel = "CLAVE COPIADA"
+	}
+	drawConfigButton(mobileCopy, copyLabel, copied, true, false)
+	drawConfigCard(rl.NewRectangle(900, 420, 635, 423))
+	drawText("Vincular por QR", 930, 445, 25, configText)
+	drawText("Pulsa Escanear QR en IC-RADIO Android.", 930, 480, 17, configMuted)
 	if bitmap := m.pairingQR; bitmap != nil {
-		const x, y = 1040, 463
-		module := int32(350 / len(bitmap))
+		const y = 519
+		module := int32(295 / len(bitmap))
 		side := module * int32(len(bitmap))
-		drawText("ESCANEA DESDE IC-RADIO ANDROID", x, 424, 20, color.text)
+		x := int32(1218) - side/2
 		rl.DrawRectangle(x, y, side, side, rl.White)
 		for row, columns := range bitmap {
 			for column, dark := range columns {
@@ -190,9 +229,11 @@ func (a *app) drawMobileConfig() {
 				}
 			}
 		}
+	} else {
+		drawText("Hace falta una IPv4 local para mostrar el QR.", 930, 545, 18, configMuted)
 	}
 	if a.settings.RemoteMode {
-		drawText("Selecciona Modo local para usar el audio y el PTT del móvil.", 55, 749, 21, color.muted)
+		drawText("Selecciona Modo local para usar el audio y el PTT del móvil.", 64, 836, 17, color.amber)
 	}
 }
 
@@ -208,14 +249,31 @@ func (a *app) updateMobile() {
 	state, online := a.radio.snapshot()
 	available := a.mobileRadioReady(state, online)
 	if m.owner != nil {
+		if m.keyed && state.TX && state.TXAt.After(m.started) {
+			m.confirmedTXAt = state.TXAt
+		}
+		var reason string
 		switch {
-		case p != m.owner || p.Closed() || !available || !a.txView.engine.Status().Running ||
-			m.usesMic && !m.ending && m.owner.MicExpired() || time.Since(m.started) >= maxTXDuration:
-			a.stopMobileTX(true)
+		case p != m.owner || p.Closed():
+			reason = "PTT Android liberado: se perdió la conexión con el móvil"
+		case !a.mobileRadioConnected(state, online) || !a.txView.engine.Status().Running:
+			reason = "PTT Android liberado: falla el enlace CI-V o la salida TX"
+		case m.usesMic && !m.ending && !m.keyed && time.Since(m.started) >= mobileMicStartTimeout:
+			reason = "El micrófono Android no envió audio. Comprueba el permiso de micrófono"
+		case m.usesMic && !m.ending && m.keyed && m.owner.MicExpired():
+			reason = "PTT Android liberado: dejó de llegar audio del móvil"
+		case time.Since(m.started) >= maxTXDuration:
+			reason = "PTT Android liberado: límite de transmisión"
 		case m.keyed && !a.ptt.TX():
 			m.reset(a)
-		case m.keyed && !state.TX && time.Since(m.started) > time.Second:
+		case m.keyed:
+			reason = m.txConfirmationError(state, time.Now())
+		}
+		if reason != "" {
 			a.stopMobileTX(true)
+			if !a.ptt.TX() && a.ptt.Connected() {
+				a.message = reason
+			}
 		}
 	}
 	if p == nil || p.Closed() {
@@ -250,16 +308,30 @@ func (a *app) updateMobile() {
 				}
 			}
 		default:
-			a.publishMobileStatus(canReceive, canStart, state.TX)
+			a.publishMobileStatus(canReceive, canStart)
 			return
 		}
 	}
-	a.publishMobileStatus(canReceive, canStart, state.TX)
+	a.publishMobileStatus(canReceive, canStart)
+}
+
+func (m *mobileMic) txConfirmationError(state civ.State, now time.Time) string {
+	if m.confirmedTXAt.IsZero() {
+		if now.Sub(m.started) >= mobileTXConfirmTimeout {
+			return "La emisora no confirmó TX. Revisa USB SEND y la línea DTR/RTS"
+		}
+	} else if !state.TX && state.TXAt.After(m.confirmedTXAt) || now.Sub(m.confirmedTXAt) >= mobileTXConfirmTimeout {
+		return "PTT Android liberado: ya no hay confirmación de TX por CI-V"
+	}
+	return ""
 }
 
 func (a *app) mobileRadioReady(state civ.State, online bool) bool {
+	return a.mobileRadioConnected(state, online) && state.TXKnown && time.Since(state.TXAt) < time.Second
+}
+
+func (a *app) mobileRadioConnected(state civ.State, online bool) bool {
 	return !a.settings.RemoteMode && a.ptt.Connected() && online &&
-		state.TXKnown && time.Since(state.TXAt) < time.Second &&
 		!state.PowerPending && !state.PoweredOff && state.Tuner != 2 &&
 		!a.txSignal.swrRunning.Load() && a.radio.swr.cancel == nil
 }
@@ -309,7 +381,7 @@ func (a *app) mobileTXRouteConfigured() bool {
 		a.settings.Output != "" && view.outputs[view.outIndex].Name == a.settings.Output
 }
 
-func (a *app) publishMobileStatus(canReceive, canStart, confirmedTX bool) {
+func (a *app) publishMobileStatus(canReceive, canStart bool) {
 	m := &a.mobile
 	status := mobile.Unavailable
 	switch {
@@ -326,6 +398,9 @@ func (a *app) publishMobileStatus(canReceive, canStart, confirmedTX bool) {
 			if canStart && !m.owner.Closed() && a.setLocalTX(true) {
 				m.keyed = true
 				m.started = time.Now()
+				if session, ok := a.radio.session.(*civ.Session); ok {
+					session.ConfirmRemotePTT(true)
+				}
 			} else {
 				if canStart {
 					a.clearMobileLine()
@@ -334,7 +409,7 @@ func (a *app) publishMobileStatus(canReceive, canStart, confirmedTX bool) {
 				status = mobile.Unavailable
 			}
 		}
-		if m.keyed && confirmedTX {
+		if m.keyed && !m.confirmedTXAt.IsZero() {
 			status = mobile.TransmittingPC
 			if m.usesMic {
 				status = mobile.Transmitting
@@ -381,6 +456,10 @@ func (a *app) clearMobileLine() {
 }
 
 func (m *mobileMic) reset(a *app) {
+	if session, ok := a.radio.session.(*civ.Session); ok && m.keyed {
+		session.ConfirmRemotePTT(false)
+	}
 	m.owner, m.keyed, m.ending, m.pcPTT = nil, false, false, false
+	m.confirmedTXAt = time.Time{}
 	a.txSignal.mobileMic.Store(nil)
 }

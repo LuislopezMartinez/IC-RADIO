@@ -60,6 +60,10 @@ func drawAudioProfileButton(rect rl.Rectangle, label string, selected bool, acce
 }
 
 func drawConsoleButtonSize(r rl.Rectangle, label string, active, primary bool, size float32) {
+	if drawingConfig {
+		drawConfigButton(r, label, active, true, primary)
+		return
+	}
 	fill := rl.NewColor(23, 23, 27, 255)
 	border := rl.NewColor(92, 92, 99, 255)
 	shade := color.text

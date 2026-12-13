@@ -54,9 +54,10 @@ type request struct {
 }
 
 type display struct {
-	State civ.State
-	Peaks [civ.Samples]byte
-	Audio AudioDevices
+	State     civ.State
+	Peaks     [civ.Samples]byte
+	Audio     AudioDevices
+	SampledAt time.Time
 }
 
 type AudioDevices struct {
@@ -64,6 +65,9 @@ type AudioDevices struct {
 }
 
 func Handler(radio Radio, authenticate func(string) bool, onActivity func(), audio http.Handler, tx *TXAudio, sweep http.Handler, devices ...AudioDevices) http.Handler {
+	var displayMu sync.Mutex
+	var lastDisplay time.Time
+	var cached display
 	var audioDevices AudioDevices
 	if len(devices) > 0 {
 		audioDevices = devices[0]
@@ -81,14 +85,28 @@ func Handler(radio Radio, authenticate func(string) bool, onActivity func(), aud
 	mux.HandleFunc(Path, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
-			state, peaks := radio.TakeDisplaySnapshot()
+			displayMu.Lock()
+			if time.Since(lastDisplay) >= 30*time.Millisecond {
+				state, peaks := radio.TakeDisplaySnapshot()
+				lastDisplay = time.Now()
+				cached = display{State: state, Peaks: peaks, Audio: audioDevices, SampledAt: lastDisplay}
+			}
+			snapshot := cached
+			displayMu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(display{State: state, Peaks: peaks, Audio: audioDevices})
+			_ = json.NewEncoder(w).Encode(snapshot)
 		case http.MethodPost:
 			// A browser on another site cannot send this content type
 			// without a successful CORS preflight.
 			if r.Header.Get("Content-Type") != "application/json" {
 				w.WriteHeader(http.StatusUnsupportedMediaType)
+				return
+			}
+			var cmd request
+			body := http.MaxBytesReader(w, r.Body, 1024)
+			decoder := json.NewDecoder(body)
+			if decoder.Decode(&cmd) != nil || decoder.Decode(new(any)) != io.EOF {
+				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
 			if tx != nil {
@@ -97,13 +115,6 @@ func Handler(radio Radio, authenticate func(string) bool, onActivity func(), aud
 					return
 				}
 				defer tx.mu.Unlock()
-			}
-			var cmd request
-			body := http.MaxBytesReader(w, r.Body, 1024)
-			decoder := json.NewDecoder(body)
-			if decoder.Decode(&cmd) != nil || decoder.Decode(new(any)) != io.EOF {
-				w.WriteHeader(http.StatusBadRequest)
-				return
 			}
 			if !cmd.apply(radio) {
 				w.WriteHeader(http.StatusConflict)
@@ -185,17 +196,27 @@ func (cmd request) apply(r Radio) bool {
 	return false
 }
 
+type pendingCommand struct {
+	request
+	queuedAt time.Time
+}
+
 type Client struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	done     chan struct{}
-	endpoint string
-	password string
-	http     *http.Client
-	commands chan request
-	mu       sync.Mutex
-	display  display
-	meter    byte
+	ctx          context.Context
+	cancel       context.CancelFunc
+	done         chan struct{}
+	endpoint     string
+	password     string
+	http         *http.Client
+	commands     []pendingCommand
+	commandReady chan struct{}
+	commandError string
+	mu           sync.Mutex
+	display      display
+	connecting   bool
+	lastSnapshot time.Time
+	clock        snapshotClock
+	meter        byte
 }
 
 var _ Radio = (*Client)(nil)
@@ -205,11 +226,12 @@ func Connect(endpoint, password string) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{
 		ctx: ctx, cancel: cancel, done: make(chan struct{}),
-		endpoint: "http://" + endpoint,
-		password: password,
+		endpoint:   "http://" + endpoint,
+		password:   password,
+		connecting: true,
 		http: &http.Client{Timeout: time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 1, ResponseHeaderTimeout: time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		commands: make(chan request, 16),
+		commandReady: make(chan struct{}, 1),
 	}
 	go c.run()
 	return c
@@ -223,36 +245,71 @@ func (c *Client) Close() {
 func (c *Client) run() {
 	defer close(c.done)
 	defer c.http.CloseIdleConnections()
+	commandDone := make(chan struct{})
+	go func() {
+		defer close(commandDone)
+		c.runCommands()
+	}()
+	defer func() { <-commandDone }()
 	tick := time.NewTicker(40 * time.Millisecond)
+	defer tick.Stop()
+	c.refresh()
+	for {
+		select {
+		case <-c.ctx.Done():
+			return
+		case <-tick.C:
+			c.refresh()
+		}
+	}
+}
+
+func (c *Client) runCommands() {
+	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	var sentMeter byte
 	for {
 		select {
 		case <-c.ctx.Done():
 			return
-		case cmd := <-c.commands:
-			if c.exchange(http.MethodPost, &cmd, nil) == http.StatusNoContent {
-				c.refresh()
-			} else {
-				c.refresh()
+		case <-c.commandReady:
+			c.mu.Lock()
+			cmd := c.commands[0]
+			c.commands = c.commands[1:]
+			if len(c.commands) > 0 {
+				c.commandReady <- struct{}{}
+			}
+			c.mu.Unlock()
+			if time.Since(cmd.queuedAt) >= time.Second {
 				c.mu.Lock()
-				if c.display.State.Error == "" {
-					c.display.State.PowerError = "El servidor rechazó la orden"
-				}
+				c.commandError = "Orden remota caducada. Vuelve a intentarlo."
+				c.mu.Unlock()
+				continue
+			}
+			if c.exchange(http.MethodPost, &cmd.request, nil) != http.StatusNoContent {
+				c.mu.Lock()
+				c.commandError = "La orden remota no fue aceptada. Comprueba el estado de la emisora."
 				c.mu.Unlock()
 			}
 		case <-tick.C:
-			if !c.refresh() {
-				continue
-			}
 			c.mu.Lock()
-			meter := c.meter
+			meter, connected := c.meter, c.display.State.Error == "" && !c.connecting
 			c.mu.Unlock()
-			if meter != sentMeter && c.exchange(http.MethodPost, &request{Action: "meter", Value: int64(meter)}, nil) == http.StatusNoContent {
+			if !connected {
+				sentMeter = 0
+			} else if meter != sentMeter && c.exchange(http.MethodPost, &request{Action: "meter", Value: int64(meter)}, nil) == http.StatusNoContent {
 				sentMeter = meter
 			}
 		}
 	}
+}
+
+func (c *Client) TakeCommandError() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	message := c.commandError
+	c.commandError = ""
+	return message
 }
 
 func (c *Client) refresh() bool {
@@ -260,7 +317,11 @@ func (c *Client) refresh() bool {
 	status := c.exchange(http.MethodGet, nil, &next)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.connecting = false
 	if status != http.StatusOK {
+		if (status == 0 || status >= 500) && time.Since(c.lastSnapshot) < 2*time.Second {
+			return false
+		}
 		message := "Servidor remoto sin respuesta"
 		if status == http.StatusUnauthorized {
 			message = PasswordError
@@ -268,6 +329,7 @@ func (c *Client) refresh() bool {
 		c.display = display{State: civ.State{Error: message}}
 		return false
 	}
+	c.lastSnapshot = time.Now()
 	if next.State.Sweep.Low == c.display.State.Sweep.Low && next.State.Sweep.High == c.display.State.Sweep.High {
 		for i, level := range c.display.Peaks {
 			next.Peaks[i] = max(next.Peaks[i], level)
@@ -299,16 +361,71 @@ func (c *Client) exchange(method string, cmd *request, result *display) int {
 		return 0
 	}
 	defer resp.Body.Close()
-	if result != nil && resp.StatusCode == http.StatusOK && json.NewDecoder(io.LimitReader(resp.Body, 32768)).Decode(result) != nil {
-		return 0
+	if result != nil && resp.StatusCode == http.StatusOK {
+		if json.NewDecoder(io.LimitReader(resp.Body, 32768)).Decode(result) != nil {
+			return 0
+		}
+		c.clock.localize(result, time.Now(), resp.Header.Get("Date"))
 	}
 	return resp.StatusCode
+}
+
+type snapshotClock struct {
+	server, client time.Time
+}
+
+func (c *snapshotClock) localize(d *display, received time.Time, httpDate string) {
+	serverTime := d.SampledAt
+	if serverTime.IsZero() {
+		if date, err := http.ParseTime(httpDate); err == nil {
+			// Older servers only supply a Date header rounded to whole seconds.
+			serverTime = date.Add(500 * time.Millisecond)
+		} else {
+			return
+		}
+	}
+	// Keep the same mapping across polls so an unchanged sweep continues
+	// to have the same timestamp for the waterfall and peak processing.
+	drift := serverTime.Sub(c.server) - received.Sub(c.client)
+	if c.server.IsZero() || drift > 2*time.Second || drift < -2*time.Second {
+		c.server, c.client = serverTime, received
+	}
+	s := &d.State
+	shift := func(at *time.Time) {
+		if !at.IsZero() {
+			*at = c.client.Add(at.Sub(c.server))
+		}
+	}
+	for _, at := range []*time.Time{
+		&s.LastReply, &s.FrequencyAt, &s.Sweep.At, &s.TXSweep.At, &s.TXSince,
+		&s.TunerAt, &s.PowerAt, &s.SplitAt, &s.TXAt, &s.VFOAt, &s.VFOEqualizedAt, &s.Band.At,
+		&s.ScopeDuringTXAt, &s.ScopeModeAt, &s.ScopeRefAt,
+		&s.IF.ModeAt, &s.IF.WidthAt,
+		&s.Tuning.OffsetAt, &s.Tuning.RITAt, &s.Tuning.DeltaTXAt, &s.Tuning.OtherVFOAt,
+	} {
+		shift(at)
+	}
+	for i := range s.MeterAt {
+		shift(&s.MeterAt[i])
+	}
+	for i := range s.RX {
+		shift(&s.RX[i].At)
+	}
+	for i := range s.IF.PBTAt {
+		shift(&s.IF.PBTAt[i])
+	}
 }
 
 func (c *Client) Snapshot() civ.State {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.display.State
+}
+
+func (c *Client) Connecting() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.connecting
 }
 
 func (c *Client) AudioDevices() AudioDevices {
@@ -326,15 +443,25 @@ func (c *Client) TakeDisplaySnapshot() (civ.State, [civ.Samples]byte) {
 }
 
 func (c *Client) send(cmd request) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.ctx.Err() != nil {
 		return false
 	}
-	select {
-	case c.commands <- cmd:
+	next := pendingCommand{request: cmd, queuedAt: time.Now()}
+	if end := len(c.commands) - 1; end >= 0 &&
+		(cmd.Action == "tune" || cmd.Action == "tune-other-vfo") && c.commands[end].Action == cmd.Action {
+		c.commands[end] = next
 		return true
-	default:
+	}
+	if len(c.commands) >= 16 {
 		return false
 	}
+	if len(c.commands) == 0 {
+		c.commandReady <- struct{}{}
+	}
+	c.commands = append(c.commands, next)
+	return true
 }
 
 func (c *Client) EnsureRadioOn() bool { return c.send(request{Action: "wake"}) }

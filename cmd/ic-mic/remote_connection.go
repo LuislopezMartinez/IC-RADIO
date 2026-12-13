@@ -17,7 +17,7 @@ const (
 	editRemotePassword
 )
 
-func connectionModeRect() rl.Rectangle { return configControl(1330, 113) }
+func connectionModeRect() rl.Rectangle { return configControl(1325, 110) }
 
 func (a *app) remoteTarget() (string, string) {
 	host, port := a.settings.RemoteHost, a.settings.RemotePort
@@ -154,7 +154,7 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 		}
 		return true
 	}
-	if clicked(mouse, configControl(710, 270)) {
+	if clicked(mouse, configConnect) {
 		if r.remote != nil {
 			a.disconnectRadio()
 		} else {
@@ -169,27 +169,28 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 		host, port := a.remoteTarget()
 		if clicked(mouse, remoteHostRect()) {
 			r.remoteEdit, r.input = editRemoteHost, host
-		} else if clicked(mouse, configControl(490, 183)) {
+		} else if clicked(mouse, remotePortRect()) {
 			r.remoteEdit, r.input = editRemotePort, port
 		}
 	}
 	return true
 }
 
-func remoteHostRect() rl.Rectangle     { return rl.NewRectangle(50, 183, 425, 44) }
-func remotePasswordRect() rl.Rectangle { return rl.NewRectangle(710, 183, 360, 44) }
+func remoteHostRect() rl.Rectangle     { return rl.NewRectangle(64, 178, 430, 44) }
+func remotePortRect() rl.Rectangle     { return configControl(518, 178) }
+func remotePasswordRect() rl.Rectangle { return rl.NewRectangle(747, 178, 360, 44) }
 
 func (a *app) drawConnectionMode() {
 	label := "MODO LOCAL"
 	if a.settings.RemoteMode {
 		label = "MODO REMOTO"
 	}
-	drawButton(connectionModeRect(), label, a.settings.RemoteMode)
+	drawConfigButton(connectionModeRect(), label, a.settings.RemoteMode, true, false)
 }
 
 func (a *app) drawRemoteConfig() {
-	drawDarkDisplay(rl.NewRectangle(30, 96, 1540, 229))
-	drawText("CONEXIÓN REMOTA", 50, 114, 28, color.text)
+	drawConfigCard(configConnectionCard)
+	drawText("Conexión remota", 64, 110, 30, configText)
 	a.drawConnectionMode()
 	host, port := a.remoteTarget()
 	switch a.radio.remoteEdit {
@@ -198,31 +199,34 @@ func (a *app) drawRemoteConfig() {
 	case editRemotePort:
 		port = a.radio.input + "_"
 	}
-	drawButton(remoteHostRect(), "SERVIDOR  "+ellipsis(host, 39), a.radio.remoteEdit == editRemoteHost)
-	drawButton(configControl(490, 183), "PUERTO  "+port, a.radio.remoteEdit == editRemotePort)
-	password := "CONTRASEÑA"
+	drawText("SERVIDOR", 64, 150, 16, configMuted)
+	drawText("PUERTO", 518, 150, 16, configMuted)
+	drawText("CONTRASEÑA", 747, 150, 16, configMuted)
+	drawConfigButton(remoteHostRect(), ellipsis(host, 39), a.radio.remoteEdit == editRemoteHost, a.radio.remote == nil, false)
+	drawConfigButton(remotePortRect(), port, a.radio.remoteEdit == editRemotePort, a.radio.remote == nil, false)
+	password := "INTRODUCIR CONTRASEÑA"
 	if a.radio.remoteEdit == editRemotePassword {
-		password += "  " + strings.Repeat("*", min(20, utf8.RuneCountInString(a.radio.input))) + "_"
+		password = strings.Repeat("*", min(20, utf8.RuneCountInString(a.radio.input))) + "_"
 	} else if a.radio.remotePassword != "" {
-		password += "  ********"
+		password = "********"
 	}
 	drawButton(remotePasswordRect(), password, a.radio.remoteEdit == editRemotePassword)
 	label := "CONECTAR"
 	if a.radio.remote != nil {
 		label = "DESCONECTAR"
 	}
-	drawButton(configControl(710, 270), label, a.radio.remote != nil)
+	drawConfigButton(configConnect, label, false, a.radio.remoteEdit == 0, a.radio.remote == nil)
 	var devices remote.AudioDevices
 	if a.radio.remote != nil {
 		devices = a.radio.remote.AudioDevices()
 	}
 	if devices.RXInput == "" {
-		devices.RXInput = "Unavailable"
+		devices.RXInput = "Sin datos"
 	}
 	if devices.TXOutput == "" {
-		devices.TXOutput = "Unavailable"
+		devices.TXOutput = "Sin datos"
 	}
-	drawText("Radio RX input   "+ellipsis(devices.RXInput, 56), 50, 242, 17, color.text)
-	drawText("Radio TX output   "+ellipsis(devices.TXOutput, 56), 50, 277, 17, color.text)
-	drawText(ellipsis(a.message, 58), 940, 283, 17, color.muted)
+	drawText("RX  "+ellipsis(devices.RXInput, 44), 64, 241, 17, configText)
+	drawText("TX  "+ellipsis(devices.TXOutput, 44), 518, 241, 17, configText)
+	drawText(ellipsis(a.message, 100), 64, 270, 17, configMuted)
 }

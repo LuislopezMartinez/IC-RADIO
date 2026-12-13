@@ -2,11 +2,46 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestFailedPTTReleaseIsReportedAndBlocksTX(t *testing.T) {
+	tx := &TXAudio{
+		Ready: func() bool { return true },
+		Keyed: func() bool { return true },
+		Key: func(on bool) error {
+			if !on {
+				return errors.New("serial driver failed")
+			}
+			return nil
+		},
+		StartPlayback: func() error { return nil },
+		StopPlayback:  func() {},
+		Write:         func([]float32) {},
+	}
+	server := httptest.NewServer(tx)
+	defer server.Close()
+	client := Connect(strings.TrimPrefix(server.URL, "http://"), "test-password")
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	transmit := func() error {
+		blocks := make(chan []byte, 1)
+		blocks <- make([]byte, TXBlockBytes)
+		close(blocks)
+		return client.Transmit(ctx, blocks)
+	}
+	if err := transmit(); err == nil || !strings.Contains(err.Error(), "No se pudo liberar el PTT") {
+		t.Fatalf("release failure not reported: %v", err)
+	}
+	if err := transmit(); err == nil {
+		t.Fatal("PTT was accepted after a failed release")
+	}
+}
 
 func TestRemotePTTReleases(t *testing.T) {
 	for _, tc := range []string{"disconnect", "microphone stops", "normal end of stream"} {
@@ -67,6 +102,9 @@ func TestRemotePTTReleases(t *testing.T) {
 			case err := <-done:
 				if tc == "normal end of stream" && err != nil {
 					t.Fatalf("normal end failed: %v", err)
+				}
+				if tc == "microphone stops" && (err == nil || !strings.Contains(err.Error(), "dejó de recibir audio")) {
+					t.Fatalf("missing microphone timeout diagnosis: %v", err)
 				}
 			case <-time.After(time.Second):
 				t.Fatal("upload did not exit")

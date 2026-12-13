@@ -10,6 +10,8 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Process
+import android.os.SystemClock
+import android.util.Log
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -38,7 +40,8 @@ internal class RadioLink(
     private val key: String,
     private val onAuthenticated: () -> Unit,
     private val onState: (RadioState) -> Unit,
-    private val onClosed: (String) -> Unit
+    private val onClosed: (String) -> Unit,
+    private val onMicFailure: () -> Unit
 ) {
     private val audio = context.getSystemService(AudioManager::class.java)
     private val socket = Socket()
@@ -202,47 +205,74 @@ internal class RadioLink(
     @SuppressLint("MissingPermission")
     private fun captureMic() {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-        try {
-            while (!closed.get()) {
-                synchronized(wakeMic) {
-                    while (!capture.get() && !closed.get()) wakeMic.wait()
-                }
-                if (closed.get()) return
-                val minimum = AudioRecord.getMinBufferSize(
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-                )
-                check(minimum > 0)
-                val source = if (audio.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true") {
-                    MediaRecorder.AudioSource.UNPROCESSED
-                } else {
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION
-                }
-                val recorder = AudioRecord(
-                    source,
-                    SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, BLOCK_BYTES * 3)
-                )
+        val sources = intArrayOf(MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC)
+        var preferred = 0
+        while (!closed.get()) {
+            synchronized(wakeMic) {
+                while (!capture.get() && !closed.get()) wakeMic.wait()
+            }
+            if (closed.get()) return
+            var failure: RuntimeException? = null
+            for (attempt in sources.indices) {
+                if (!capture.get() || closed.get()) break
+                val index = (preferred + attempt) % sources.size
                 try {
-                    check(recorder.state == AudioRecord.STATE_INITIALIZED)
-                    audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
-                        .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-                        ?.let(recorder::setPreferredDevice)
-                    recorder.startRecording()
-                    check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
-                    val block = ByteArray(BLOCK_BYTES)
-                    while (capture.get() && !closed.get()) {
-                        val size = recorder.read(block, 0, block.size, AudioRecord.READ_BLOCKING)
-                        check(size >= 0)
-                        if (size > 0 && capture.get() && !closed.get() && outgoing.size < 3) {
-                            outgoing.offer(Frame(MIC_AUDIO, block.copyOf(size)))
-                        }
-                    }
-                } finally {
-                    recorder.release()
+                    recordMic(sources[index])
+                    preferred = index
+                    failure = null
+                    break
+                } catch (error: RuntimeException) {
+                    Log.w("ICRadioMic", "No se pudo mantener AudioRecord con la fuente ${sources[index]}", error)
+                    failure = error
                 }
             }
-        } catch (_: RuntimeException) {
-            close()
+            if (failure != null && !closed.get() && capture.getAndSet(false)) {
+                outgoing.removeIf { it.type == MIC_AUDIO }
+                ptt(CANCEL)
+                onMicFailure()
+            }
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun recordMic(source: Int) {
+        val minimum = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        check(minimum > 0)
+        val recorder = AudioRecord(
+            source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, BLOCK_BYTES * 3)
+        )
+        try {
+            check(recorder.state == AudioRecord.STATE_INITIALIZED)
+            audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
+                .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                ?.let(recorder::setPreferredDevice)
+            recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            val block = ByteArray(BLOCK_BYTES)
+            var filled = 0
+            var lastSample = SystemClock.elapsedRealtime()
+            while (capture.get() && !closed.get()) {
+                val size = recorder.read(block, filled, block.size - filled, AudioRecord.READ_NON_BLOCKING)
+                check(size >= 0) { "AudioRecord read: $size" }
+                if (size == 0) {
+                    check(SystemClock.elapsedRealtime() - lastSample < 350) { "AudioRecord stalled" }
+                    SystemClock.sleep(5)
+                    continue
+                }
+                lastSample = SystemClock.elapsedRealtime()
+                filled += size
+                if (filled == block.size) {
+                    if (capture.get() && interactive.get() && outgoing.size < 3) {
+                        outgoing.offer(Frame(MIC_AUDIO, block.copyOf()))
+                    }
+                    filled = 0
+                }
+            }
+        } finally {
+            recorder.release()
         }
     }
 

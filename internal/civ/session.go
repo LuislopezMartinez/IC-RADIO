@@ -108,15 +108,17 @@ const (
 )
 
 type Session struct {
-	address    byte
-	stop, done chan struct{}
-	requests   chan []byte
-	power      chan powerRequest
-	meter      atomic.Uint32
-	swrMeter   atomic.Bool
-	mu         sync.RWMutex
-	state      State
-	peaks      [Samples]byte
+	address               byte
+	stop, done            chan struct{}
+	requests              chan []byte
+	power                 chan powerRequest
+	meter                 atomic.Uint32
+	swrMeter              atomic.Bool
+	remotePTT             atomic.Bool
+	remotePTTReleaseUntil atomic.Int64
+	mu                    sync.RWMutex
+	state                 State
+	peaks                 [Samples]byte
 }
 
 func Start(port Port, address byte) (*Session, error) {
@@ -132,6 +134,8 @@ func (s *Session) Close() {
 	close(s.stop)
 	<-s.done
 }
+
+func (s *Session) Done() <-chan struct{} { return s.done }
 
 func (s *Session) Snapshot() State {
 	s.mu.RLock()
@@ -262,6 +266,13 @@ func (s *Session) SetPower(level int) bool {
 
 func (s *Session) MeasureSWR(active bool) { s.swrMeter.Store(active) }
 
+func (s *Session) ConfirmRemotePTT(active bool) {
+	if !active {
+		s.remotePTTReleaseUntil.Store(time.Now().Add(time.Second).UnixNano())
+	}
+	s.remotePTT.Store(active)
+}
+
 func (s *Session) SetMode(mode byte) bool { return s.command(0x06, mode) }
 
 func (s *Session) write(port Port, data ...byte) bool {
@@ -303,6 +314,7 @@ func (s *Session) run(port Port) {
 	var scope assembler
 	var txScope txScopeMode
 	var sentAt, enableAt time.Time
+	var lastPTTProbe time.Time
 	var outstanding, readback []byte
 	var answered bool
 	var enableOutput bool
@@ -394,6 +406,10 @@ func (s *Session) run(port Port) {
 				case s.swrMeter.Load():
 					cmd = swrMeasurementPoll[swrPoll]
 					swrPoll = (swrPoll + 1) % len(swrMeasurementPoll)
+				case (s.remotePTT.Load() || now.UnixNano() < s.remotePTTReleaseUntil.Load()) &&
+					now.Sub(state.TXAt) >= 200*time.Millisecond && now.Sub(lastPTTProbe) >= 200*time.Millisecond:
+					cmd = []byte{0x1c, 0}
+					lastPTTProbe = now
 				case state.TXKnown && state.TX:
 					cmd = txTelemetryPoll[txPoll]
 					txPoll = (txPoll + 1) % len(txTelemetryPoll)

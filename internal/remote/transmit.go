@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,7 @@ type TXAudio struct {
 	Ready         func() bool
 	Keyed         func() bool
 	Key           func(bool) error
+	ReleaseFailed func(error)
 	StartPlayback func() error
 	StopPlayback  func()
 	Write         func([]float32)
@@ -59,39 +61,53 @@ func (a *TXAudio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		return
 	}
+	status := http.StatusOK
+	defer func() { w.WriteHeader(status) }()
 	var pcm [TXBlockBytes]byte
 	_ = connection.SetReadDeadline(time.Now().Add(txSilenceTimeout))
 	if _, err := io.ReadFull(r.Body, pcm[:]); err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			status = http.StatusRequestTimeout
+		}
 		return
 	}
 	if err := a.StartPlayback(); err != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		status = http.StatusServiceUnavailable
 		return
 	}
 	defer a.StopPlayback()
 	if !a.Ready() || r.Context().Err() != nil {
-		w.WriteHeader(http.StatusConflict)
+		status = http.StatusConflict
 		return
 	}
 	defer func() {
-		// Retry once if the serial driver reports a failed release.
 		if a.Key(false) != nil {
-			_ = a.Key(false)
+			if err := a.Key(false); err != nil {
+				a.closed = true
+				status = http.StatusBadGateway
+				if a.ReleaseFailed != nil {
+					a.ReleaseFailed(err)
+				}
+			}
 		}
 	}()
 	if a.Key(true) != nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
+		status = http.StatusServiceUnavailable
 		return
 	}
 	start := time.Now()
+	var lastConfirmed time.Time
 	var samples [TXBlockBytes / 2]float32
 	for {
 		now := time.Now()
 		if r.Context().Err() != nil || now.Sub(start) >= txLimit {
 			return
 		}
-		if now.Sub(start) >= time.Second && !a.Keyed() {
-			w.WriteHeader(http.StatusConflict)
+		if a.Keyed() {
+			lastConfirmed = now
+		} else if lastConfirmed.IsZero() && now.Sub(start) >= time.Second ||
+			!lastConfirmed.IsZero() && now.Sub(lastConfirmed) >= 500*time.Millisecond {
+			status = http.StatusConflict
 			return
 		}
 		for i := range samples {
@@ -104,6 +120,9 @@ func (a *TXAudio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = connection.SetReadDeadline(deadline)
 		if _, err := io.ReadFull(r.Body, pcm[:]); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				status = http.StatusRequestTimeout
+			}
 			return
 		}
 	}
@@ -140,6 +159,10 @@ func (c *Client) Transmit(ctx context.Context, blocks <-chan []byte) error {
 		return errors.New("El servidor terminó la transmisión")
 	case http.StatusUnauthorized:
 		return errors.New(PasswordError)
+	case http.StatusRequestTimeout:
+		return errors.New("El servidor dejó de recibir audio del micrófono. PTT liberado")
+	case http.StatusBadGateway:
+		return errors.New("No se pudo liberar el PTT. Comprueba RX en la emisora")
 	case http.StatusConflict:
 		return errors.New("La emisora no confirmó el PTT. Comprueba que está en RX y revisa RTS/DTR")
 	case http.StatusServiceUnavailable, http.StatusNotFound:

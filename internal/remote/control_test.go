@@ -1,14 +1,111 @@
 package remote
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
 )
+
+func TestRemoteCIVFreshnessUsesServerTime(t *testing.T) {
+	received := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	serverTime := received.Add(-45 * time.Second)
+	for _, tt := range []struct {
+		name                 string
+		sampledAt, lastReply time.Time
+		date                 string
+		want                 time.Time
+	}{
+		{"fresh despite clock skew", serverTime, serverTime.Add(-100 * time.Millisecond), "", received.Add(-100 * time.Millisecond)},
+		{"stale despite clock skew", serverTime, serverTime.Add(-3 * time.Second), "", received.Add(-3 * time.Second)},
+		{"no CI-V traffic yet", serverTime, time.Time{}, "", time.Time{}},
+		{"older server", time.Time{}, serverTime.Add(-500 * time.Millisecond), serverTime.Format(http.TimeFormat), received.Add(-time.Second)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := display{State: civ.State{LastReply: tt.lastReply}, SampledAt: tt.sampledAt}
+			var clock snapshotClock
+			clock.localize(&d, received, tt.date)
+			if !d.State.LastReply.Equal(tt.want) {
+				t.Fatalf("LastReply = %v, want %v", d.State.LastReply, tt.want)
+			}
+		})
+	}
+}
+
+func TestPendingTuneCommandsCoalesceWithoutCrossingOtherActions(t *testing.T) {
+	c := &Client{ctx: context.Background(), commandReady: make(chan struct{}, 1)}
+	for _, cmd := range []request{
+		{Action: "tune", Value: 7100000},
+		{Action: "tune", Value: 7101000},
+		{Action: "mode", Value: 1},
+		{Action: "tune", Value: 14100000},
+	} {
+		if !c.send(cmd) {
+			t.Fatal("command rejected")
+		}
+	}
+	if len(c.commands) != 3 || c.commands[0].Value != 7101000 ||
+		c.commands[1].Action != "mode" || c.commands[2].Value != 14100000 {
+		t.Fatalf("unexpected command sequence: %+v", c.commands)
+	}
+}
+
+func TestRemoteSweepTimestampStaysStableAcrossPolls(t *testing.T) {
+	received := time.Now()
+	serverTime := received.Add(-time.Minute)
+	at := serverTime.Add(-100 * time.Millisecond)
+	wire := display{SampledAt: serverTime, State: civ.State{
+		Sweep: civ.Sweep{At: at}, TXSweep: civ.Sweep{At: at}, FrequencyAt: at,
+		IF: civ.FilterState{ModeAt: at},
+	}}
+	first, next := wire, wire
+	next.SampledAt = serverTime.Add(40 * time.Millisecond)
+	var clock snapshotClock
+	clock.localize(&first, received, "")
+	clock.localize(&next, received.Add(56*time.Millisecond), "")
+	want := received.Add(-100 * time.Millisecond)
+	for _, got := range []time.Time{first.State.Sweep.At, next.State.Sweep.At,
+		next.State.TXSweep.At, next.State.FrequencyAt, next.State.IF.ModeAt} {
+		if !got.Equal(want) {
+			t.Fatalf("localized timestamp = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestRemoteDisplaySurvivesBriefHTTPFailure(t *testing.T) {
+	var status atomic.Int32
+	status.Store(http.StatusOK)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if code := int(status.Load()); code != http.StatusOK {
+			w.WriteHeader(code)
+			return
+		}
+		now := time.Now()
+		_ = json.NewEncoder(w).Encode(display{SampledAt: now, State: civ.State{
+			LastReply: now, Sweep: civ.Sweep{At: now, Low: 14000000, High: 14200000},
+		}})
+	}))
+	defer server.Close()
+	client := &Client{ctx: context.Background(), endpoint: server.URL, http: server.Client()}
+	if !client.refresh() {
+		t.Fatal("initial refresh failed")
+	}
+	before := client.Snapshot()
+	status.Store(http.StatusServiceUnavailable)
+	if client.refresh() || client.Snapshot() != before {
+		t.Fatal("brief HTTP failure cleared or changed the display")
+	}
+	client.lastSnapshot = time.Now().Add(-3 * time.Second)
+	if client.refresh() || client.Snapshot().Error == "" {
+		t.Fatal("prolonged failure must report loss of connection")
+	}
+}
 
 func TestLocalNetworkControl(t *testing.T) {
 	handler := Handler(&testRadio{}, func(password string) bool {

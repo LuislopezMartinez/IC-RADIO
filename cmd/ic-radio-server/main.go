@@ -76,6 +76,41 @@ func run() error {
 	if !strings.EqualFold(cfg.COM, savedCOM) {
 		cfg.RXAudioID, cfg.TXAudioID = "", ""
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	var selectionInput *bufio.Scanner
+	if info, err := os.Stdin.Stat(); interactive || err == nil && info.Mode()&os.ModeCharDevice != 0 {
+		selectionInput = input
+	}
+	reconnecting := false
+	for {
+		err := serveRadio(ctx, &cfg, byte(civAddress), line, *rxName, *txName, selectionInput, interactive)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if !errors.Is(err, errRadioLink) && !(reconnecting && errors.Is(err, errOpenRadio)) {
+			return err
+		}
+		reconnecting = true
+		log.Printf("%v. Reintentando %s en 2 segundos.", err, cfg.COM)
+		selectionInput, interactive = nil, false
+		timer := time.NewTimer(2 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
+		case <-timer.C:
+		}
+	}
+}
+
+var (
+	errRadioLink = errors.New("enlace CI-V interrumpido")
+	errOpenRadio = errors.New("no se pudo abrir la emisora")
+)
+
+func serveRadio(parent context.Context, cfg *configuration, civAddress byte, line ptt.Line,
+	rxName, txName string, selectionInput *bufio.Scanner, interactive bool) error {
 	endpoint := net.JoinHostPort("", cfg.Port)
 	listener, err := net.Listen("tcp4", endpoint)
 	if err != nil {
@@ -85,21 +120,17 @@ func run() error {
 
 	var controller ptt.Controller
 	if err := controller.Connect(cfg.COM, line); err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errOpenRadio, err)
 	}
 	defer controller.Close()
-	radio, err := controller.StartCIV(byte(civAddress))
+	radio, err := controller.StartCIV(civAddress)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %v", errOpenRadio, err)
 	}
 	var audioHandler http.Handler
 	audio := &remote.RXAudio{}
-	var selectionInput *bufio.Scanner
-	if info, err := os.Stdin.Stat(); interactive || err == nil && info.Mode()&os.ModeCharDevice != 0 {
-		selectionInput = input
-	}
 	audioDevice, rxID, stopAudio, audioErr := startRXCapture(audio, audioChoice{
-		label: "Radio RX input", name: *rxName, savedID: cfg.RXAudioID, input: selectionInput, output: os.Stdout,
+		label: "Radio RX input", name: rxName, savedID: cfg.RXAudioID, input: selectionInput, output: os.Stdout,
 	})
 	if audioErr == nil {
 		cfg.RXAudioID = rxID
@@ -107,9 +138,10 @@ func run() error {
 		audioHandler = audio
 	}
 	var tx *remote.TXAudio
+	var pttFault atomic.Bool
 	var sweepHandler http.Handler
 	txDevice, txID, txErr := findTXPlayback(audioChoice{
-		label: "Radio TX output", name: *txName, savedID: cfg.TXAudioID, input: selectionInput, output: os.Stdout,
+		label: "Radio TX output", name: txName, savedID: cfg.TXAudioID, input: selectionInput, output: os.Stdout,
 	})
 	if txErr == nil {
 		var playback *audioio.PlaybackMonitor
@@ -117,17 +149,29 @@ func run() error {
 		if txErr == nil {
 			cfg.TXAudioID = txID
 			defer playback.Close()
+			var releasedAt time.Time
 			tx = &remote.TXAudio{
 				Ready: func() bool {
 					state := radio.Snapshot()
 					return state.Error == "" && !state.PowerPending && !state.PoweredOff && state.Tuner != 2 &&
-						state.TXKnown && !state.TX && time.Since(state.TXAt) < time.Second
+						state.TXKnown && !state.TX && state.TXAt.After(releasedAt) && time.Since(state.TXAt) < time.Second
 				},
 				Keyed: func() bool {
 					state := radio.Snapshot()
 					return state.Error == "" && state.TXKnown && state.TX && time.Since(state.TXAt) < time.Second
 				},
-				Key:           controller.SetTX,
+				Key: func(on bool) error {
+					if !on {
+						releasedAt = time.Now()
+					}
+					radio.ConfirmRemotePTT(on)
+					return controller.SetTX(on)
+				},
+				ReleaseFailed: func(err error) {
+					pttFault.Store(true)
+					log.Printf("No se pudo liberar el PTT: %v. Cerrando COM; comprueba RX en la emisora.", err)
+					controller.Close()
+				},
 				StartPlayback: func() error { return playback.StartByID(txID) },
 				StopPlayback:  playback.Stop,
 				Write:         playback.Write,
@@ -147,11 +191,11 @@ func run() error {
 		}, audioHandler, tx, sweepHandler, audioDevices), ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, IdleTimeout: 5 * time.Second,
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	useColor, restoreColor := consoleColor()
 	defer restoreColor()
-	showConnection(cfg, useColor)
+	showConnection(*cfg, useColor)
 	if audioErr != nil {
 		fmt.Printf("Audio de recepción no disponible — %v\n", audioErr)
 	} else {
@@ -187,7 +231,7 @@ func run() error {
 				if state.FrequencyAt.IsZero() || state.Error != "" {
 					continue
 				}
-				if err := saveConfiguration(cfg); err != nil {
+				if err := saveConfiguration(*cfg); err != nil {
 					log.Printf("No se pudo guardar la configuración: %v", err)
 				} else {
 					fmt.Println("Emisora detectada. Configuración guardada.")
@@ -196,16 +240,29 @@ func run() error {
 			}
 		}
 	}()
+	stopped := make(chan struct{})
 	go func() {
-		<-ctx.Done()
+		defer close(stopped)
+		select {
+		case <-ctx.Done():
+		case <-radio.Done():
+			if pttFault.Load() {
+				// Keep HTTP alive so the client can receive the release error.
+				<-ctx.Done()
+			}
+		}
 		_ = server.Close()
 	}()
 	err = server.Serve(listener)
 	cancel()
+	<-stopped
 	<-saved
 	<-watching
 	if !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	if parent.Err() == nil && radio.Snapshot().Error != "" {
+		return fmt.Errorf("%w: %s", errRadioLink, radio.Snapshot().Error)
 	}
 	return nil
 }

@@ -120,8 +120,21 @@ func TestMobilePTTDeadlines(t *testing.T) {
 		}
 	}
 	waitFor(t, p.Closed)
+}
+
+func TestMobileMicWatchdogToleratesBriefGapAndRecovers(t *testing.T) {
+	p := &Peer{}
+	p.lastMic.Store(int64(time.Since(micClockStart) - 700*time.Millisecond))
+	if p.MicExpired() {
+		t.Fatal("a brief capture restart expired the microphone")
+	}
+	p.lastMic.Store(int64(time.Since(micClockStart) - 2*time.Second))
 	if !p.MicExpired() {
-		t.Fatal("silent microphone did not expire")
+		t.Fatal("a sustained microphone outage did not expire")
+	}
+	p.receiveMic([]byte{0, 0})
+	if p.MicExpired() {
+		t.Fatal("fresh microphone samples did not restore the watchdog")
 	}
 }
 

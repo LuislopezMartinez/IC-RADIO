@@ -105,9 +105,9 @@ func (a *app) updateSoftwarePanel(mouse rl.Vector2) {
 	if u.install != nil {
 		return
 	}
-	if clicked(mouse, updateSearch) {
+	if u.check == nil && clicked(mouse, updateSearch) {
 		u.startCheck()
-	} else if u.result.available && clicked(mouse, updateInstall) {
+	} else if u.check == nil && u.result.available && clicked(mouse, updateInstall) {
 		if a.updateReady() {
 			u.startInstall()
 		} else {
@@ -139,10 +139,14 @@ func updateNotes(notes string) []string {
 	return lines
 }
 
-func (u *appUpdates) draw() {
-	drawDarkDisplay(configContentRect)
-	drawText("ACTUALIZACIONES", 50, 419, 26, color.text)
-	drawButton(updateSearch, "BUSCAR ACTUALIZACIONES", u.check != nil)
+func (u *appUpdates) draw(ready bool) {
+	drawConfigCard(configContentRect)
+	drawText("Actualizaciones", 64, 413, 31, configText)
+	label := "BUSCAR ACTUALIZACIONES"
+	if u.check != nil {
+		label = "BUSCANDO…"
+	}
+	drawConfigButton(updateSearch, label, false, u.check == nil && u.install == nil, true)
 	status := "Versión instalada " + update.CurrentVersion
 	if u.check != nil {
 		status = "Buscando actualizaciones…"
@@ -159,8 +163,9 @@ func (u *appUpdates) draw() {
 		for i, line := range lines[u.offset:min(len(lines), u.offset+12)] {
 			drawText(ellipsis(line, 84), 50, int32(516+i*23), 17, color.text)
 		}
-		drawConsoleButton(updateInstall, "INSTALAR ACTUALIZACIÓN", false, true)
 	}
+	drawConfigButton(updateInstall, "INSTALAR ACTUALIZACIÓN", false,
+		ready && u.result.available && u.check == nil && u.install == nil, true)
 	status = u.status
 	if u.install != nil {
 		status = "Preparando actualización…"

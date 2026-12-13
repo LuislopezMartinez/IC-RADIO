@@ -44,6 +44,7 @@ class MainActivity : ComponentActivity() {
     private var retry = 0
     private var resumed = false
     private var saveFailed = false
+    private var micFailed = false
     private val reconnectHandler = Handler(Looper.getMainLooper())
     private var held = false
     private var completingTouch = false
@@ -196,6 +197,7 @@ class MainActivity : ComponentActivity() {
             return false
         }
         val active = link ?: return false
+        micFailed = false
         active.ptt(RadioLink.PRESS)
         return true
     }
@@ -234,6 +236,7 @@ class MainActivity : ComponentActivity() {
         connection = target
         authenticated = false
         saveFailed = false
+        micFailed = false
         retry = 0
         getSystemService(android.view.inputmethod.InputMethodManager::class.java)
             .hideSoftInputFromWindow(key.windowToken, 0)
@@ -265,6 +268,13 @@ class MainActivity : ComponentActivity() {
                     if (authenticated) reconnect(target) else disconnect(message)
                 }
             }
+        }, {
+            runOnUiThread {
+                if (link === active) {
+                    micFailed = true
+                    render()
+                }
+            }
         })
         link = active
         active.setInteractive(resumed && hasWindowFocus())
@@ -292,6 +302,7 @@ class MainActivity : ComponentActivity() {
         reconnecting = false
         authenticated = false
         saveFailed = false
+        micFailed = false
         link?.close()
         link = null
         state = null
@@ -375,6 +386,9 @@ class MainActivity : ComponentActivity() {
         }
         if (saveFailed && state != null && state?.needsMic != true) {
             detail.text = "Conectado. Android no pudo guardar la clave."
+        }
+        if (micFailed && connected) {
+            detail.text = "El micrófono falló. Vuelve a pulsar PTT para reintentarlo."
         }
         ptt.isEnabled = held || state?.let { it.pttEnabled && (!it.pttNeedsMic || micAllowed()) } == true
         ptt.alpha = if (ptt.isEnabled) 1f else 0.55f

@@ -110,7 +110,8 @@ func (c *Controller) SetTX(enabled bool) error {
 		err = c.port.SetRTS(enabled)
 	}
 	if err != nil {
-		c.tx = false
+		// If the driver failed to change the line, it may still be asserted.
+		c.tx = c.tx || enabled
 		return fmt.Errorf("control %s: %w", c.line, err)
 	}
 	c.tx = enabled
