@@ -64,12 +64,12 @@ func (s *Session) SetTuningOffset(hz int) bool {
 	if hz < 0 {
 		hz = -hz
 	}
-	encoded := encodeFrequency(int64(hz))
+	encoded := EncodeFrequency(int64(hz))
 	return s.command(0x21, 0, encoded[0], encoded[1], sign)
 }
 
 func (s *Session) TuneOtherVFO(hz int64) bool {
-	return CanTune(hz) && s.command(append([]byte{0x25, 1}, encodeFrequency(hz)...)...)
+	return CanTune(hz) && s.command(append([]byte{0x25, 1}, EncodeFrequency(hz)...)...)
 }
 
 func switchByte(on bool) byte {

@@ -1,6 +1,6 @@
 # IC-RADIO
 
-IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and PTT over RTS or DTR. Local mode connects directly over USB. Remote mode uses the included server on the same PC or over the local network.
+IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and PTT over RTS or DTR. Local mode connects directly over USB. Remote-USB uses the included server. Remote-IP connects to the IC-7300MK2 over Ethernet for frequency control.
 
 ![IC-RADIO Operation view showing the NOISE FLOOR slider and redesigned VFO controls](assets/screenshots/ic-radio-interface.png)
 
@@ -148,7 +148,13 @@ The Windows ZIP includes `ic-radio-server.exe`. Run it on the Windows PC connect
 
 The [Android microphone](android/README.md) connects by Wi-Fi to the local Windows console. It plays RX audio, sends microphone audio through the console's TX processing and follows its configured PTT mode.
 
-Open `ic-radio.exe`, select **MODO REMOTO** in **CFG**, and enter the server port (default `7300`) and password. Use `127.0.0.1` on the server PC or the **LAN address** shown by the server on another PC. If Windows Firewall prompts for access, allow the server on private networks. Use remote mode on a trusted LAN because the connection uses HTTP. Keep the server port off the public internet. The server handles CI-V and, when the radio's USB audio devices are available, RX audio, microphone TX and PTT, and SWR sweeps. Close other applications using the radio's COM port before starting the server.
+Open `ic-radio.exe`, select **REMOTE-USB** in **CFG**, and enter the server port (default `7300`) and password. The former remote mode loads as Remote-USB with its saved settings. Use `127.0.0.1` on the server PC or the **LAN address** shown by the server on another PC. If Windows Firewall prompts for access, allow the server on private networks. Use Remote-USB on a trusted LAN because the connection uses HTTP. Keep the server port off the public internet. The server handles CI-V and, when the radio's USB audio devices are available, RX audio, microphone TX and PTT, and SWR sweeps. Close other applications using the radio's COM port before starting the server.
+
+### Direct IC-7300MK2 connection
+
+On the radio, enable **Network Control** under **SET → Network → Remote Settings**, configure a network user and password, and restart the radio if prompted. In **CFG → REMOTE-IP**, enter the radio's LAN address and network credentials. The factory defaults are UDP control port `50001` and CI-V address `B6`. The app uses the CI-V port reported by the radio. Remote-IP has its own connection settings and keeps the password in memory for the current app session.
+
+With the radio powered on, select **CONECTAR** in CFG. Under **OPERACIÓN**, click the displayed frequency, enter Hz or MHz (for example, `14074000` or `14.074`), and press Enter. Remote-IP currently supports reading and changing the operating frequency.
 
 
 ## PTT safety

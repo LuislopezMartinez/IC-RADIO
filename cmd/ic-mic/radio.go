@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/icomlan"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/ptt"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/remote"
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -51,8 +52,10 @@ type radioPanel struct {
 	page                                  radioPage
 	session                               remote.Radio
 	remote                                *remote.Client
+	remoteIP                              *icomlan.Client
 	remoteEdit                            int
 	remotePassword                        string
+	remoteIPPassword                      string
 	rxAudio                               remoteRXPlayback
 	txAudio                               remoteTX
 	step, meter                           int
@@ -95,7 +98,7 @@ func (r *radioPanel) cancelInput() {
 	r.cluster.closeMenus()
 	r.confirmVFOEqualize = false
 	r.rxAudio.menu = 0
-	if r.remoteEdit == editRemotePassword {
+	if r.remoteEdit == editRemotePassword || r.remoteEdit == editRemoteIPPassword {
 		r.input = ""
 	}
 	r.remoteEdit = 0
@@ -157,9 +160,9 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 		return true
 	}
 	if clicked(mouse, connectionRect()) {
-		if a.radio.remote != nil || a.ptt.Connected() {
+		if a.remoteConnected() || a.ptt.Connected() {
 			a.disconnectRadio()
-		} else if a.settings.RemoteMode {
+		} else if a.settings.isRemote() {
 			a.connectRemote()
 		} else {
 			a.connectFromHeader()
@@ -174,7 +177,7 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 			return true
 		}
 		if a.mousePTTActive || a.keyPTTActive || a.radio.txAudio.active.Load() {
-			if a.settings.RemoteMode {
+			if a.settings.isRemote() {
 				a.stopRemoteTX()
 			} else {
 				a.setTX(false)
@@ -193,11 +196,15 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 }
 
 func (a *app) toggleRadioPower() {
+	if a.settings.connection() == connectionRemoteIP {
+		a.message = "Enciende la emisora y conecta desde CFG"
+		return
+	}
 	if a.transmitting() || a.radio.swr.cancel != nil {
 		a.message = "Espera a que la emisora vuelva a recepción"
 		return
 	}
-	if a.settings.RemoteMode && a.radio.remote == nil {
+	if a.settings.connection() == connectionRemoteUSB && a.radio.remote == nil {
 		if a.connectRemote() {
 			a.radio.remote.EnsureRadioOn()
 		}
@@ -207,7 +214,7 @@ func (a *app) toggleRadioPower() {
 	if state.PowerPending {
 		return
 	}
-	if !a.settings.RemoteMode && (a.radio.session == nil || state.Error != "") {
+	if !a.settings.isRemote() && (a.radio.session == nil || state.Error != "") {
 		if a.settings.COM == "" {
 			a.message = "Selecciona el puerto del Icom en CFG"
 			a.radio.page = pageConfig
@@ -267,6 +274,10 @@ func drawRadioPower(state civ.State, online bool) {
 
 func (a *app) drawNavigation() {
 	radioState, online := a.radio.snapshot()
+	ip := a.remoteIPState()
+	if a.settings.connection() == connectionRemoteIP {
+		online = ip.Ready
+	}
 	drawRadioPower(radioState, online)
 	drawMilitaryText("IC-RADIO", 83, 7, 50, color.text)
 	drawText("by EA3IWW", 336, 24, 21, color.muted)
@@ -287,8 +298,8 @@ func (a *app) drawNavigation() {
 		port = "USB"
 	}
 	route := "IC-7300  ·  " + port
-	if a.settings.RemoteMode {
-		route = "REMOTO"
+	if a.settings.isRemote() {
+		route = strings.ToUpper(string(a.settings.connection()))
 	}
 	drawConsoleText(semiboldFont, route, rl.NewRectangle(1110, 12, 227, 44), 23, color.muted)
 	for _, x := range []int32{507, 1094} {
@@ -309,6 +320,11 @@ func (a *app) drawNavigation() {
 		} else if radioState.Error != "" {
 			state = "SIN RESPUESTA"
 		}
+	}
+	if ip.Connecting {
+		state, shade, fill = "CONECTANDO", color.amber, rl.NewColor(48, 34, 12, 255)
+	} else if a.radio.remoteIP != nil && !ip.Ready {
+		state = "ERROR DE CONEXIÓN"
 	}
 	switch {
 	case radioState.PowerPending:
@@ -346,6 +362,10 @@ func (a *app) connectFromHeader() {
 
 func (a *app) disconnectRadio() {
 	a.localRXAudio.enabled.Store(false)
+	if a.radio.remoteIP != nil {
+		a.radio.remoteIP.Close()
+		a.radio.remoteIP = nil
+	}
 	if a.radio.remote != nil {
 		a.stopRemoteTX()
 		a.stopRemoteAudio()
@@ -418,7 +438,7 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 		case configPTT:
 			a.updatePTTSettings(mouse)
 		case configSignal:
-			if !a.settings.RemoteMode {
+			if !a.settings.isRemote() {
 				a.updateSignalEditor(mouse)
 			}
 		case configUpdates:
@@ -514,7 +534,7 @@ func configSelector(index int) rl.Rectangle {
 }
 
 func (a *app) configPanelEnabled(panel configPanel) bool {
-	return !a.settings.RemoteMode || panel != configPTT && panel != configSignal
+	return !a.settings.isRemote() || panel != configPTT && panel != configSignal
 }
 
 func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
@@ -551,9 +571,12 @@ func configControl(x, y float32) rl.Rectangle { return rl.NewRectangle(x, y, 205
 func (a *app) drawRadioConfig(mouse rl.Vector2) {
 	configMouse, drawingConfig = mouse, true
 	defer func() { drawingConfig = false }()
-	if a.settings.RemoteMode {
+	switch a.settings.connection() {
+	case connectionRemoteIP:
+		a.drawRemoteIPConfig()
+	case connectionRemoteUSB:
 		a.drawRemoteConfig()
-	} else {
+	default:
 		a.drawLocalConfig()
 	}
 	for index, label := range configPanelLabels {
@@ -640,6 +663,10 @@ func (r *radioPanel) collectInput(allowed string, limit int) {
 }
 
 func (a *app) updateOperation(mouse rl.Vector2) {
+	if a.settings.connection() == connectionRemoteIP {
+		a.updateRemoteIPTuning(mouse)
+		return
+	}
 	r := &a.radio
 	if r.cancelled {
 		r.cancelled = false
@@ -693,15 +720,8 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 		}
 		r.collectInput("0123456789.,", 12)
 		if rl.IsKeyPressed(rl.KeyEnter) {
-			text := strings.ReplaceAll(r.input, ",", ".")
-			if strings.Count(text, ".") == 2 {
-				text = strings.ReplaceAll(text, ".", "")
-			}
-			value, err := strconv.ParseFloat(text, 64)
-			if strings.Contains(text, ".") {
-				value *= 1000000
-			}
-			if err == nil && canTune && !a.transmitting() && r.swr.cancel == nil && r.commitTuning(state, int64(math.Round(value))) {
+			hz, err := parseFrequencyInput(r.input)
+			if err == nil && canTune && !a.transmitting() && r.swr.cancel == nil && r.commitTuning(state, hz) {
 				r.editing, r.editTX = false, false
 			} else {
 				a.message = "Frecuencia no válida o sintonía no disponible"
@@ -879,6 +899,10 @@ func rfFrequency(graph rl.Rectangle, x float32, sweep civ.Sweep) int64 {
 func quantizeFrequency(hz, step int64) int64 { return (hz + step/2) / step * step }
 
 func (a *app) drawOperation(mouse rl.Vector2) {
+	if a.settings.connection() == connectionRemoteIP {
+		a.drawRemoteIPOperation()
+		return
+	}
 	r := &a.radio
 	var state civ.State
 	var peaks [civ.Samples]byte

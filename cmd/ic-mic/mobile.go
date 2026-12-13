@@ -116,7 +116,7 @@ func (a *app) updateMobileConfig(mouse rl.Vector2) {
 		a.settings.MobileEnabled = !a.settings.MobileEnabled
 		if a.settings.MobileEnabled {
 			a.startMobile()
-			if m.server != nil && !a.settings.RemoteMode && a.mode == "tx" &&
+			if m.server != nil && !a.settings.isRemote() && a.mode == "tx" &&
 				a.mobileTXRouteConfigured() && !a.txView.engine.Status().Running {
 				a.reconnectAudio()
 			}
@@ -232,7 +232,7 @@ func (a *app) drawMobileConfig() {
 	} else {
 		drawText("Hace falta una IPv4 local para mostrar el QR.", 930, 545, 18, configMuted)
 	}
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		drawText("Selecciona Modo local para usar el audio y el PTT del móvil.", 64, 836, 17, color.amber)
 	}
 }
@@ -331,7 +331,7 @@ func (a *app) mobileRadioReady(state civ.State, online bool) bool {
 }
 
 func (a *app) mobileRadioConnected(state civ.State, online bool) bool {
-	return !a.settings.RemoteMode && a.ptt.Connected() && online &&
+	return !a.settings.isRemote() && a.ptt.Connected() && online &&
 		!state.PowerPending && !state.PoweredOff && state.Tuner != 2 &&
 		!a.txSignal.swrRunning.Load() && a.radio.swr.cancel == nil
 }

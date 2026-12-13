@@ -26,7 +26,7 @@ func (a *app) transmitting() bool {
 }
 
 func (a *app) monitorEnabled() bool {
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		return a.radio.txAudio.monitor.Load() != nil
 	}
 	return a.settings.MonitorEnabled

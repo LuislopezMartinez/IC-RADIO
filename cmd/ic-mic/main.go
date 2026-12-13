@@ -242,6 +242,11 @@ type settings struct {
 	SWROverlay      bool                       `json:"swr_overlay,omitempty"`
 	CIVAddress      string                     `json:"civ_address"`
 	RemoteMode      bool                       `json:"remote_mode"`
+	ConnectionMode  connectionMode             `json:"connection_mode,omitempty"`
+	IcomLANHost     string                     `json:"icom_lan_host,omitempty"`
+	IcomLANPort     string                     `json:"icom_lan_port,omitempty"`
+	IcomLANUser     string                     `json:"icom_lan_user,omitempty"`
+	IcomLANAddress  string                     `json:"icom_lan_civ,omitempty"`
 	RemoteHost      string                     `json:"remote_host"`
 	RemotePort      string                     `json:"remote_port"`
 	RemoteRXOutput  string                     `json:"remote_rx_output,omitempty"`
@@ -402,6 +407,9 @@ func main() {
 		if a.radio.remote != nil {
 			a.radio.remote.Close()
 		}
+		if a.radio.remoteIP != nil {
+			a.radio.remoteIP.Close()
+		}
 		_ = a.ptt.SetTX(false)
 		a.ptt.Close()
 		if a.txView.engine != nil {
@@ -474,13 +482,13 @@ func main() {
 		rxEffective.NoiseEnabled = false
 	}
 	rxProcessor.Configure(rxEffective)
-	if a.mobile.server != nil && !a.settings.RemoteMode && a.mobileTXRouteConfigured() {
+	if a.mobile.server != nil && !a.settings.isRemote() && a.mobileTXRouteConfigured() {
 		a.reconnectAudio()
 	}
-	if a.settings.RemoteMode {
+	if a.settings.connection() == connectionRemoteUSB {
 		a.refreshRemoteMonitor()
 	}
-	if !a.settings.RemoteMode && a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
+	if !a.settings.isRemote() && a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
 		if err := a.startRXMonitor(); err != nil {
 			a.message = "RX monitor: " + err.Error()
 		}
@@ -488,7 +496,7 @@ func main() {
 	if monitorErr != nil {
 		a.settings.MonitorEnabled = false
 		a.message = "TX monitor unavailable: " + monitorErr.Error()
-	} else if !a.settings.RemoteMode && a.settings.MonitorEnabled {
+	} else if !a.settings.isRemote() && a.settings.MonitorEnabled {
 		if err := a.startOutputMonitor(); err != nil {
 			a.settings.MonitorEnabled = false
 			a.message = "TX monitor: " + err.Error()
@@ -556,7 +564,7 @@ func (a *app) refreshDevices() {
 	if a.settings.PTTLine == ptt.DTR {
 		a.line = ptt.DTR
 	}
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		return
 	}
 	if (len(a.inputs) > 0 || a.settings.MobileTXInput) && len(a.outputs) > 0 {
@@ -653,7 +661,7 @@ func (a *app) startOutputMonitor() error {
 }
 
 func (a *app) toggleOutputMonitor() {
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		a.toggleRemoteMonitor()
 		return
 	}
@@ -752,7 +760,10 @@ func (a *app) toggleTX() {
 }
 
 func (a *app) setTX(enabled bool) bool {
-	if a.settings.RemoteMode {
+	if a.settings.connection() == connectionRemoteIP {
+		return false
+	}
+	if a.settings.isRemote() {
 		return a.setRemoteTX(enabled)
 	}
 	if !enabled && a.mobile.owner != nil {
@@ -860,7 +871,7 @@ func (a *app) update(mouse rl.Vector2) {
 			a.message = message
 		}
 	}
-	a.localRXAudio.enabled.Store(!a.settings.RemoteMode && !a.ptt.TX() && radioRXAudioReady(state))
+	a.localRXAudio.enabled.Store(!a.settings.isRemote() && !a.ptt.TX() && radioRXAudioReady(state))
 	a.updateRemoteTX()
 	if a.updateVFOEqualize(mouse, state) {
 		return
@@ -953,6 +964,9 @@ func (a *app) update(mouse rl.Vector2) {
 		a.updateRadioConfig(mouse)
 		return
 	}
+	if a.settings.connection() == connectionRemoteIP {
+		return
+	}
 	if clicked(mouse, audioProfileRect(0)) {
 		a.radio.rxAudio.menu = 0
 		a.switchMode("tx")
@@ -963,10 +977,10 @@ func (a *app) update(mouse rl.Vector2) {
 		a.switchMode("rx")
 		return
 	}
-	if a.settings.RemoteMode && a.updateRemoteAudio(mouse) {
+	if a.settings.isRemote() && a.updateRemoteAudio(mouse) {
 		return
 	}
-	if !a.settings.RemoteMode {
+	if !a.settings.isRemote() {
 		for selector := range 2 {
 			if clicked(mouse, audioDeviceRect(selector)) {
 				choices, selected := a.localAudioChoices(selector)
@@ -1004,7 +1018,7 @@ func (a *app) update(mouse rl.Vector2) {
 }
 
 func (a *app) updateDefaultRXOutput() {
-	if a.settings.RemoteMode || a.settings.MobileRXOutput || !a.settings.RXFollowDefault || time.Since(a.lastDefaultCheck) < time.Second {
+	if a.settings.isRemote() || a.settings.MobileRXOutput || !a.settings.RXFollowDefault || time.Since(a.lastDefaultCheck) < time.Second {
 		return
 	}
 	a.lastDefaultCheck = time.Now()
@@ -1098,6 +1112,9 @@ func initialDeviceScroll(selected, count int) int {
 }
 
 func (a *app) updateKeyboardPTT() {
+	if a.settings.connection() == connectionRemoteIP {
+		return
+	}
 	if a.mobile.owner != nil && !a.mobile.pcPTT {
 		return
 	}
@@ -1113,7 +1130,7 @@ func (a *app) updateKeyboardPTT() {
 	dialKey := !a.settings.USBDial.WinUSB && a.usbDial.usesKeyboard(a.settings.USBDial.Bindings)
 	if a.settings.PTTMode == "hold" {
 		down := modifiers && rl.IsKeyDown(key)
-		networkPTT := a.settings.RemoteMode || a.settings.MobileTXInput
+		networkPTT := a.settings.isRemote() || a.settings.MobileTXInput
 		if down && !dialKey && !a.keyPTTActive && (!networkPTT || rl.IsKeyPressed(key)) {
 			a.keyPTTActive = a.setTX(true)
 			if networkPTT {
@@ -1844,9 +1861,13 @@ func (a *app) draw(mouse rl.Vector2) {
 		}
 		return
 	}
+	if a.settings.connection() == connectionRemoteIP {
+		drawText("Audio disponible en Local y Remote-USB", 64, 112, 23, color.muted)
+		return
+	}
 	drawAudioProfileButton(audioProfileRect(0), "TX", a.mode == "tx", color.red)
 	drawAudioProfileButton(audioProfileRect(1), "RX", a.mode == "rx", color.green)
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		a.drawRemoteAudioSelectors(mouse)
 		if a.mode == "rx" {
 			status = a.radio.rxAudio.meter.snapshot()
@@ -1866,7 +1887,7 @@ func (a *app) draw(mouse rl.Vector2) {
 	a.drawTabs(mouse)
 	a.drawDSPPanel()
 	statusMessage, statusColor := a.message, dspColor.muted
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		if statusMessage == "" {
 			statusMessage, _ = a.radio.rxAudio.status.Load().(string)
 		}
@@ -1879,7 +1900,7 @@ func (a *app) draw(mouse rl.Vector2) {
 	if statusMessage != "" {
 		drawText(statusMessage, 35, 870, 18, statusColor)
 	}
-	if a.settings.RemoteMode {
+	if a.settings.isRemote() {
 		a.drawRemoteAudioMenu()
 	} else if a.openDeviceMenu >= 0 {
 		a.drawDeviceMenu(mouse)
@@ -3242,6 +3263,7 @@ func (a *app) load() {
 		return
 	}
 	if json.Unmarshal(data, &a.settings) == nil {
+		a.settings.ConnectionMode = a.settings.connection()
 		a.config = a.settings.Config
 		if a.settings.Version < 2 {
 			a.settings.FiltersEnabled, a.settings.GainEnabled = true, true

@@ -226,9 +226,9 @@ func (a *app) drawConsolePTT(mouse rl.Vector2, transmitting bool, startedAt time
 		shortcut = "ESPACIO"
 	}
 	hint += " · " + shortcut
-	if a.settings.RemoteMode && a.radio.remote == nil {
+	if a.settings.isRemote() && a.radio.remote == nil {
 		hint = "CONECTA AL SERVIDOR EN CFG"
-	} else if !a.settings.RemoteMode && !a.ptt.Connected() {
+	} else if !a.settings.isRemote() && !a.ptt.Connected() {
 		hint = "CONECTA EL PTT EN CFG"
 	}
 	if transmitting {

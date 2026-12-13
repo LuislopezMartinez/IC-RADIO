@@ -209,10 +209,11 @@ func (s *Session) Tune(hz int64) bool {
 	if !CanTune(hz) {
 		return false
 	}
-	return s.command(append([]byte{0x05}, encodeFrequency(hz)...)...)
+	return s.command(append([]byte{0x05}, EncodeFrequency(hz)...)...)
 }
 
-func encodeFrequency(hz int64) []byte {
+// EncodeFrequency packs a frequency in the five-byte CI-V BCD format.
+func EncodeFrequency(hz int64) []byte {
 	data := make([]byte, 5)
 	for i := range data {
 		data[i] = byte(hz%10) | byte(hz/10%10)<<4
@@ -222,7 +223,7 @@ func encodeFrequency(hz int64) []byte {
 }
 
 func (s *Session) SetSpan(halfWidth int64) bool {
-	return s.command(append([]byte{0x27, 0x15, 0}, encodeFrequency(halfWidth)...)...)
+	return s.command(append([]byte{0x27, 0x15, 0}, EncodeFrequency(halfWidth)...)...)
 }
 
 func (s *Session) SetScopeCenter() bool {
@@ -847,6 +848,14 @@ func (d *decoder) feed(chunk []byte, accept func([]byte)) {
 		accept(d.pending[:end])
 		d.pending = d.pending[end+1:]
 	}
+}
+
+// DecodeFrequency decodes a five-byte CI-V frequency.
+func DecodeFrequency(data []byte) (int64, bool) {
+	if len(data) != 5 {
+		return 0, false
+	}
+	return decimal(data)
 }
 
 func decimal(data []byte) (int64, bool) {
