@@ -378,6 +378,7 @@ func (a *app) disconnectRadio() {
 	}
 	a.ptt.Close()
 	a.signalEnding = false
+	a.signalEndDeadline = time.Time{}
 	a.keyPTTActive, a.mousePTTActive = false, false
 	a.radio.session = nil
 	a.radio.vfoEqualizeSent = time.Time{}

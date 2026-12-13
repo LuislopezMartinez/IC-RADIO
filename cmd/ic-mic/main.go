@@ -384,6 +384,7 @@ type app struct {
 	signalSequencer         *signalSequencer
 	signalPreview           bool
 	signalEnding            bool
+	signalEndDeadline       time.Time
 	signalMonitorTemporary  bool
 	signalEditingCallsign   bool
 }
@@ -782,6 +783,9 @@ func (a *app) setLocalTX(enabled bool) bool {
 		a.radioState = stateError
 		return false
 	}
+	if enabled && a.signalEnding {
+		return false
+	}
 	if enabled && a.radio.session != nil {
 		state, online := a.radio.snapshot()
 		if state.PowerPending || state.PoweredOff {
@@ -815,11 +819,7 @@ func (a *app) setLocalTX(enabled bool) bool {
 		} else {
 			a.txSignal.cancelFade()
 		}
-	} else if a.ptt.TX() && a.settings.Signaling.EndEnabled && len(a.settings.Signaling.End) > 0 && !a.signalEnding {
-		a.ensureSignalMonitor()
-		a.signalEnding = true
-		a.signalSequencer.Start(a.settings.Signaling.End)
-		a.message = "Playing Roger Beep"
+	} else if a.ptt.TX() && a.startLocalEndSignal() {
 		return true
 	} else {
 		a.txSignal.cancelFade()
@@ -850,6 +850,8 @@ func (a *app) setLocalTX(enabled bool) bool {
 	} else {
 		a.txSignal.enabled.Store(false)
 		a.signalEnding = false
+		a.signalEndDeadline = time.Time{}
+		a.signalSequencer.Stop()
 		a.stopTemporarySignalMonitor()
 		if err := a.startRXMonitor(); err != nil {
 			a.message, a.radioState = "Radio in RX, but monitoring failed: "+err.Error(), stateError
@@ -873,6 +875,13 @@ func (a *app) update(mouse rl.Vector2) {
 	}
 	a.localRXAudio.enabled.Store(!a.settings.isRemote() && !a.ptt.TX() && radioRXAudioReady(state))
 	a.updateRemoteTX()
+	now := time.Now()
+	if a.radio.swr.cancel == nil && a.ptt.TX() && !a.txSince.IsZero() && now.Sub(a.txSince) >= maxTXDuration {
+		if a.finishLocalPTT() {
+			a.message = "PTT liberado por el límite de transmisión"
+		}
+	}
+	a.updateSignalCompletion(now)
 	if a.updateVFOEqualize(mouse, state) {
 		return
 	}
@@ -884,21 +893,6 @@ func (a *app) update(mouse rl.Vector2) {
 		return
 	}
 	a.applyInitialVFO()
-	if a.signalSequencer != nil && a.signalSequencer.Done() {
-		if a.radio.txAudio.active.Load() {
-			a.finishRemoteSignal()
-		} else if a.signalEnding {
-			a.setTX(false)
-		} else if a.signalPreview {
-			a.signalPreview = false
-			a.stopTemporarySignalMonitor()
-		} else if a.ptt.TX() && a.settings.TXFadeEnabled {
-			a.stopTemporarySignalMonitor()
-			a.txSignal.startFade(a.settings.TXFadeMS)
-		} else {
-			a.stopTemporarySignalMonitor()
-		}
-	}
 	a.updateDefaultRXOutput()
 	active := a.txSignal != nil && a.txSignal.safetyActive.Load()
 	if active && !a.safetyWasMuted {
@@ -914,28 +908,24 @@ func (a *app) update(mouse rl.Vector2) {
 		return
 	}
 	if rl.IsKeyPressed(rl.KeyEscape) {
-		if a.signalSequencer != nil {
-			a.signalSequencer.Stop()
-		}
-		a.signalEnding = true
+		stopped := true
 		if a.radio.txAudio.active.Load() {
 			a.stopRemoteTX()
-		} else if a.mobile.owner != nil {
-			a.stopMobileTX(true)
-		} else if a.ptt.TX() {
-			a.setTX(false)
+		} else if a.mobile.owner != nil || a.ptt.TX() {
+			stopped = a.finishLocalPTT()
+		} else {
+			a.signalSequencer.Stop()
 		}
 		a.signalEnding = false
+		a.signalPreview = false
 		a.stopTemporarySignalMonitor()
 		a.keyPTTActive, a.mousePTTActive = false, false
-		a.message = "TX stopped"
+		if stopped {
+			a.message = "TX stopped"
+		}
 		a.capturingPTTKey = false
 		a.openDeviceMenu = -1
 		a.radio.cancelInput()
-	}
-	if a.ptt.TX() && time.Since(a.txSince) >= maxTXDuration {
-		a.setTX(false)
-		a.message = "TX stopped: 3-minute limit"
 	}
 	if a.radio.page != pageConfig && !a.radio.editing && !a.radio.cancelled && !a.radio.cluster.login && !a.radio.modeMenu && !a.radio.bands.open && a.radio.bands.requestAt.IsZero() {
 		a.updateKeyboardPTT()

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 
 	audio "github.com/LuislopezMartinez/IC-DSP/audio-processing-core"
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
@@ -556,6 +557,48 @@ func TestMorseCallsignExpandsIntoToneAndSilence(t *testing.T) {
 	}
 	if tones < 8 || pauses < 7 {
 		t.Fatalf("EA3 Morse expansion too short: %d tones, %d pauses", tones, pauses)
+	}
+}
+
+func TestLocalEndSignalSkipsEmptyMorse(t *testing.T) {
+	a := app{signalSequencer: newSignalSequencer()}
+	a.settings.Signaling.EndEnabled = true
+	a.settings.Signaling.End = []signalBlock{{Type: signalMorse, Callsign: ""}}
+	if a.startLocalEndSignal() || a.signalEnding || !a.signalEndDeadline.IsZero() {
+		t.Fatal("an empty Morse block deferred PTT release")
+	}
+}
+
+func TestLocalMorseEndSignalCompletesOnFinalSample(t *testing.T) {
+	a := app{signalSequencer: newSignalSequencer()}
+	a.settings.Signaling.EndEnabled = true
+	a.settings.Signaling.End = []signalBlock{{Type: signalMorse, Callsign: "E", WPM: 20}}
+	if !a.startLocalEndSignal() {
+		t.Fatal("Morse end sequence did not start")
+	}
+	// One dot at 20 WPM lasts 60 ms, followed by 100 ms of silence.
+	a.signalSequencer.Render(make([]float32, audio.DefaultSampleRate*160/1000))
+	a.updateSignalCompletion(time.Now())
+	if a.signalEnding || !a.signalEndDeadline.IsZero() || a.signalSequencer.Active() {
+		t.Fatal("Morse end sequence still pending after the final sample")
+	}
+}
+
+func TestLocalMorseEndSignalExpiresWithoutAudio(t *testing.T) {
+	a := app{signalSequencer: newSignalSequencer()}
+	a.settings.Signaling.EndEnabled = true
+	a.settings.Signaling.End = []signalBlock{{Type: signalMorse, Callsign: "EA3", WPM: 18}}
+	if !a.startLocalEndSignal() {
+		t.Fatal("Morse end sequence did not start")
+	}
+	deadline := a.signalEndDeadline
+	a.updateSignalCompletion(deadline.Add(-time.Millisecond))
+	if !a.signalEnding || !a.signalSequencer.Active() {
+		t.Fatal("Morse end sequence stopped before its deadline")
+	}
+	a.updateSignalCompletion(deadline)
+	if a.signalEnding || a.signalSequencer.Active() || !a.signalEndDeadline.IsZero() {
+		t.Fatal("waiting for audio continued after the deadline")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	audio "github.com/LuislopezMartinez/IC-DSP/audio-processing-core"
 	rl "github.com/gen2brain/raylib-go/raylib"
@@ -69,16 +70,29 @@ func (s *signalSequencer) Active() bool       { return s != nil && s.active.Load
 func (s *signalSequencer) Done() bool         { return s != nil && s.done.Swap(false) }
 
 func (s *signalSequencer) Start(blocks []signalBlock) bool {
+	return s.start(blocks, 0) > 0
+}
+
+func (s *signalSequencer) start(blocks []signalBlock, trailingSilence time.Duration) time.Duration {
 	segments := expandSignalBlocks(blocks)
 	if len(segments) == 0 {
-		return false
+		return 0
+	}
+	if trailingSilence > 0 {
+		segments = append(segments, signalSegment{
+			samples: int64(trailingSilence) * audio.DefaultSampleRate / int64(time.Second),
+		})
+	}
+	var samples int64
+	for _, segment := range segments {
+		samples += segment.samples
 	}
 	s.mu.Lock()
 	s.segments, s.index, s.position, s.phase = segments, 0, 0, 0
 	s.done.Store(false)
 	s.active.Store(true)
 	s.mu.Unlock()
-	return true
+	return time.Duration(samples) * time.Second / audio.DefaultSampleRate
 }
 
 func (s *signalSequencer) Stop() {
@@ -106,8 +120,6 @@ func (s *signalSequencer) Render(samples []float32) bool {
 	used := false
 	for i := range samples {
 		if s.index >= len(s.segments) {
-			s.active.Store(false)
-			s.done.Store(true)
 			break
 		}
 		used = true
@@ -146,16 +158,21 @@ func (s *signalSequencer) Render(samples []float32) bool {
 			s.position = 0
 		}
 	}
+	if s.index >= len(s.segments) {
+		s.active.Store(false)
+		s.done.Store(true)
+	}
 	return used
 }
 
 func expandSignalBlocks(blocks []signalBlock) []signalSegment {
 	segments := make([]signalSegment, 0, len(blocks)*3)
 	appendMS := func(frequency, end, milliseconds float64, tone bool, waveform string) {
-		if milliseconds <= 0 {
+		samples := int64(milliseconds * audio.DefaultSampleRate / 1000)
+		if samples <= 0 {
 			return
 		}
-		segments = append(segments, signalSegment{frequency: frequency, endFrequency: end, samples: int64(milliseconds * audio.DefaultSampleRate / 1000), tone: tone, waveform: waveform})
+		segments = append(segments, signalSegment{frequency: frequency, endFrequency: end, samples: samples, tone: tone, waveform: waveform})
 	}
 	for _, block := range blocks {
 		duration := block.DurationMS
@@ -230,6 +247,72 @@ func defaultSignalingSettings() signalingSettings {
 	}
 }
 
+func (a *app) startLocalEndSignal() bool {
+	if a.signalEnding || !a.settings.Signaling.EndEnabled || a.signalSequencer == nil {
+		return false
+	}
+	// Give the playback buffer time to deliver the final note before unkeying.
+	duration := a.signalSequencer.start(a.settings.Signaling.End, 100*time.Millisecond)
+	if duration == 0 {
+		return false
+	}
+	a.signalEnding = true
+	// Release even if the audio callback stops advancing the sequencer.
+	a.signalEndDeadline = time.Now().Add(duration + 500*time.Millisecond)
+	a.ensureSignalMonitor()
+	a.message = "Reproduciendo la secuencia de fin de transmisión"
+	return true
+}
+
+func (a *app) localEndSignalDue(now time.Time, done bool) bool {
+	return a.signalEnding && (done || !a.signalEndDeadline.IsZero() && !now.Before(a.signalEndDeadline))
+}
+
+func (a *app) updateSignalCompletion(now time.Time) {
+	done := a.signalSequencer.Done()
+	if a.localEndSignalDue(now, done) {
+		expired := !done
+		if a.finishLocalPTT() && expired {
+			a.message = "PTT liberado al vencer el tiempo de la secuencia"
+		}
+		return
+	}
+	if !done {
+		return
+	}
+	if a.radio.txAudio.active.Load() {
+		a.finishRemoteSignal()
+		return
+	}
+	if a.signalPreview {
+		a.signalPreview = false
+	} else if a.ptt.TX() && a.settings.TXFadeEnabled {
+		a.txSignal.startFade(a.settings.TXFadeMS)
+	}
+	a.stopTemporarySignalMonitor()
+}
+
+func (a *app) finishLocalPTT() bool {
+	a.signalSequencer.Stop()
+	a.signalEnding = true
+	ok := true
+	if a.mobile.owner != nil {
+		a.stopMobileTX(true)
+	} else if a.ptt.TX() {
+		ok = a.setLocalTX(false)
+	}
+	if a.ptt.TX() {
+		a.disconnectRadio()
+		a.message = "Error al liberar el PTT. Se cerró el puerto USB."
+		ok = false
+	}
+	a.signalEnding = false
+	a.signalEndDeadline = time.Time{}
+	a.signalPreview = false
+	a.stopTemporarySignalMonitor()
+	return ok
+}
+
 func (a *app) activeSignalBlocks() *[]signalBlock {
 	if a.signalTab == "end" {
 		return &a.settings.Signaling.End
@@ -238,12 +321,15 @@ func (a *app) activeSignalBlocks() *[]signalBlock {
 }
 
 func (a *app) previewSignal(blocks []signalBlock) {
-	if len(blocks) == 0 || a.signalSequencer == nil {
+	if a.transmitting() || len(blocks) == 0 || a.signalSequencer == nil {
 		return
 	}
 	a.ensureSignalMonitor()
 	a.signalSequencer.SetCueVolume(a.settings.Signaling.RXCueVolume)
-	a.signalSequencer.Start(blocks)
+	if !a.signalSequencer.Start(blocks) {
+		a.stopTemporarySignalMonitor()
+		return
+	}
 	a.signalPreview = true
 	a.message = "Preview playing through RX output"
 }

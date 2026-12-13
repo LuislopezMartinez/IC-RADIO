@@ -1,12 +1,12 @@
-# IC-RADIO v0.22.0 | Icom IC-7300 / IC-7300MK2
+# IC-RADIO v0.22.1 | Icom IC-7300 / IC-7300MK2
 
 ## Novedades
 
-- **REMOTE-IP** conecta la consola Windows directamente al IC-7300MK2 por Ethernet para consultar y cambiar la frecuencia de operación. En **OPERACIÓN**, pulsa sobre la frecuencia e introduce el valor en Hz o MHz.
-- En **CFG → REMOTE-IP**, indica la dirección de la emisora y el usuario y la contraseña de red configurados en el equipo. La contraseña se conserva en memoria durante la sesión.
-- El modo remoto mediante `ic-radio-server.exe` pasa a llamarse **REMOTE-USB** y conserva los ajustes guardados.
+- La consola da tiempo al búfer de audio para reproducir la última nota del Roger Beep antes de soltar el PTT local. Si la reproducción se interrumpe, la consola libera el PTT al vencer el plazo de la secuencia.
+- Escape y el límite de transmisión liberan el PTT local sin esperar al Roger Beep. La liberación también cubre el PTT accionado desde Android. Si la consola no consigue soltar el PTT, cierra el puerto USB e informa del error.
+- La preescucha de señales queda deshabilitada durante la transmisión.
 
 ## Descargas
 
-- **Windows x64.** Extrae `IC-RADIO-Windows-x64-v0.22.0.zip` y ejecuta `ic-radio.exe`. Conserva la carpeta `runtime` y el actualizador junto a los ejecutables. También puedes actualizar desde **CFG → Actualizaciones**.
-- **Android 8 o posterior.** Se incluye `IC-RADIO-Android-v0.4.2.apk`, firmado con la clave de depuración. El audio y el PTT del móvil se usan con la consola en modo **Local**.
+- **Windows x64.** Extrae `IC-RADIO-Windows-x64-v0.22.1.zip` y ejecuta `ic-radio.exe`. Conserva la carpeta `runtime` y el actualizador junto a los ejecutables. También puedes actualizar desde **CFG → Actualizaciones**.
+- **Android 8 o posterior.** Se incluye el APK de depuración de **IC-RADIO Android 0.4.2**. El audio y el PTT del móvil se usan con la consola en modo **Local**.
