@@ -65,3 +65,32 @@ func TestRFNoiseThreshold(t *testing.T) {
 		t.Fatalf("minimum threshold should leave the signal unchanged, got %v", got)
 	}
 }
+
+func TestRemoteIPNoiseFloorWithoutConfirmedVFO(t *testing.T) {
+	a := app{settings: settings{ConnectionMode: connectionRemoteIP, RFNoiseFloor: map[byte][2]rfNoiseProfile{
+		0x05: {{Enabled: true, ThresholdDB: -65}},
+	}}}
+	now := time.Now()
+	state := civ.State{Frequency: 14200000, FrequencyAt: now}
+	a.updateNoiseProfile(state, true)
+	if got := a.radio.noiseKey; got != (rfNoiseKey{0x05, rfNoiseUnknownVFO}) {
+		t.Fatalf("unexpected noise profile for unknown VFO: %+v", got)
+	}
+	a.storeNoiseThreshold(a.radio.noiseKey, rfNoiseThreshold{enabled: true, delta: 35})
+	state.VFOKnown, state.VFOAt = true, now.Add(time.Millisecond)
+	a.updateNoiseProfile(state, true)
+	if a.radio.noiseKey.band != 0 {
+		t.Fatal("loaded profile before confirming frequency after VFO change")
+	}
+	state.FrequencyAt = state.VFOAt
+	a.updateNoiseProfile(state, true)
+	if got := a.radio.noiseThreshold.thresholdDB(); got != -65 {
+		t.Fatalf("the band profile replaced the existing VFO A profile: %d", got)
+	}
+	state.VFO = 1
+	a.updateNoiseProfile(state, true)
+	n := a.radio.noiseThreshold
+	if n.thresholdDB() != -35 || !n.enabled || n.displayLevel(70) >= 70 {
+		t.Fatal("VFO without a saved profile did not inherit the working band threshold")
+	}
+}

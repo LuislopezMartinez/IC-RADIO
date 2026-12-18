@@ -157,11 +157,12 @@ func (u *appUpdates) draw(ready bool) {
 	} else if u.checked {
 		status += "   ·   No hay una versión más reciente"
 	}
-	drawText(ellipsis(status, 120), 50, 474, 19, color.muted)
+	drawText(ellipsis(status, 120), 64, 474, 19, color.muted)
 	if u.result.available {
+		drawConfigCard(rl.NewRectangle(64, 507, 1472, 291))
 		lines := updateNotes(u.result.release.Notes)
 		for i, line := range lines[u.offset:min(len(lines), u.offset+12)] {
-			drawText(ellipsis(line, 84), 50, int32(516+i*23), 17, color.text)
+			drawText(ellipsis(line, 84), 86, int32(519+i*23), 17, color.text)
 		}
 	}
 	drawConfigButton(updateInstall, "INSTALAR ACTUALIZACIÓN", false,
@@ -173,5 +174,5 @@ func (u *appUpdates) draw(ready bool) {
 			status = fmt.Sprintf("Descargando… %d%%", progress)
 		}
 	}
-	drawText(ellipsis(status, 100), 50, 825, 16, color.amber)
+	drawText(ellipsis(status, 100), 64, 825, 16, color.amber)
 }

@@ -108,9 +108,11 @@ const (
 )
 
 type Session struct {
+	sendCommand           func([]byte) bool
 	address               byte
 	stop, done            chan struct{}
 	requests              chan []byte
+	exchange              chan exchange
 	power                 chan powerRequest
 	meter                 atomic.Uint32
 	swrMeter              atomic.Bool
@@ -125,7 +127,7 @@ func Start(port Port, address byte) (*Session, error) {
 	if err := port.SetReadTimeout(10 * time.Millisecond); err != nil {
 		return nil, err
 	}
-	s := &Session{address: address, stop: make(chan struct{}), done: make(chan struct{}), requests: make(chan []byte, 8), power: make(chan powerRequest, 1)}
+	s := &Session{address: address, stop: make(chan struct{}), done: make(chan struct{}), requests: make(chan []byte, 8), power: make(chan powerRequest, 1), exchange: make(chan exchange)}
 	go s.run(port)
 	return s, nil
 }
@@ -168,6 +170,9 @@ func (s *Session) EnsureRadioOn() bool {
 }
 
 func (s *Session) requestPower(request powerRequest) bool {
+	if s.sendCommand != nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state := &s.state
@@ -188,6 +193,9 @@ func (s *Session) requestPower(request powerRequest) bool {
 }
 
 func (s *Session) command(data ...byte) bool {
+	if s.sendCommand != nil {
+		return s.sendCommand(data)
+	}
 	select {
 	case <-s.done:
 		return false
@@ -313,10 +321,11 @@ func (s *Session) run(port Port) {
 	defer close(s.done)
 	var parser decoder
 	var scope assembler
-	var txScope txScopeMode
+	var txScope TXScopeMode
 	var sentAt, enableAt time.Time
 	var lastPTTProbe time.Time
 	var outstanding, readback []byte
+	var bridge exchange
 	var answered bool
 	var enableOutput bool
 	var poll, rxPoll, swrPoll, txPoll int
@@ -326,8 +335,8 @@ func (s *Session) run(port Port) {
 	for {
 		select {
 		case <-s.stop:
-			if txScope.changed {
-				s.write(port, 0x27, 0x14, 0, txScope.previous)
+			if command := txScope.RestoreCommand(); command != nil {
+				s.write(port, command...)
 			}
 			if !enableAt.IsZero() {
 				s.write(port, 0x27, 0x11, 0)
@@ -345,7 +354,7 @@ func (s *Session) run(port Port) {
 			case !offAck.IsZero() && now.Sub(offAck) >= time.Second && now.Sub(state.LastReply) >= time.Second:
 				s.finishPower(true, "")
 				scope = assembler{}
-				txScope = txScopeMode{}
+				txScope = TXScopeMode{}
 				enableAt, enableOutput, readback = time.Time{}, false, nil
 				powerSent, offAck = time.Time{}, time.Time{}
 			case now.Sub(powerSent) >= 5*time.Second:
@@ -355,6 +364,7 @@ func (s *Session) run(port Port) {
 		}
 		waitingForPowerOff := !powerSent.IsZero() && !poweringOn
 		if !waitingForPowerOff && readyForCommand(now.Sub(sentAt), answered) {
+			bridge = exchange{}
 			state := s.Snapshot()
 			live := now.Sub(state.LastReply) < 2*time.Second
 			var cmd []byte
@@ -380,6 +390,10 @@ func (s *Session) run(port Port) {
 					cmd = request
 					readback = commandReadback(request)
 				}
+			case request := <-s.exchange:
+				if request.ctx.Err() == nil && !state.PowerPending && !s.swrMeter.Load() {
+					cmd, bridge = request.data, request
+				}
 			default:
 			}
 			if !probeUntil.IsZero() {
@@ -396,7 +410,7 @@ func (s *Session) run(port Port) {
 				}
 			}
 			if cmd == nil && live && !state.PowerPending && !state.PoweredOff && !s.swrMeter.Load() {
-				cmd = txScope.command(state, now)
+				cmd = txScope.Command(state, now)
 			}
 			if cmd == nil {
 				switch {
@@ -442,9 +456,13 @@ func (s *Session) run(port Port) {
 		}
 		parser.feed(buf[:n], func(frame []byte) {
 			now := time.Now()
-			if !answered && s.isReply(frame, outstanding) {
+			if !answered && (s.isReply(frame, outstanding) || bridge.reply != nil && len(frame) == 3 &&
+				frame[0] == 0xe0 && frame[1] == s.address && (frame[2] == 0xfa || frame[2] == 0xfb)) {
 				answered = true
-				if len(frame) == 3 && len(outstanding) == 2 && outstanding[0] == 0x18 {
+				if bridge.reply != nil {
+					bridge.reply <- append([]byte(nil), frame[2:]...)
+				}
+				if bridge.reply == nil && len(frame) == 3 && len(outstanding) == 2 && outstanding[0] == 0x18 {
 					switch {
 					case frame[2] == 0xfa:
 						s.finishPower(false, "La emisora rechazó la orden")
@@ -513,6 +531,9 @@ func commandReadback(command []byte) []byte {
 	switch command[0] {
 	case 0x27:
 		if len(command) == 4 && command[1] == 0x14 {
+			return command[:3]
+		}
+		if len(command) == 8 && command[1] == 0x15 {
 			return command[:3]
 		}
 	case 5, 7:
@@ -775,20 +796,7 @@ func (s *Session) receive(frame []byte, scope *assembler, now time.Time) {
 			return
 		}
 		if sweep, ok := scope.add(data[2:], now); ok {
-			if sweep.Low < sweep.High {
-				state.ScopeMode, state.ScopeModeAt = sweep.Mode, now
-			}
-			if state.TX {
-				state.TXSweep = sweep
-				break
-			}
-			if sweep.Low != state.Sweep.Low || sweep.High != state.Sweep.High {
-				s.peaks = [Samples]byte{}
-			}
-			for i, level := range sweep.Levels {
-				s.peaks[i] = max(s.peaks[i], level)
-			}
-			state.Sweep = sweep
+			s.storeSweep(sweep, now)
 		}
 	case 0xfa:
 		return
@@ -796,6 +804,25 @@ func (s *Session) receive(frame []byte, scope *assembler, now time.Time) {
 		return
 	}
 	state.LastReply = now
+}
+
+// storeSweep is called with the session lock held.
+func (s *Session) storeSweep(sweep Sweep, now time.Time) {
+	state := &s.state
+	if sweep.Low < sweep.High {
+		state.ScopeMode, state.ScopeModeAt = sweep.Mode, now
+	}
+	if state.TX {
+		state.TXSweep = sweep
+		return
+	}
+	if sweep.Low != state.Sweep.Low || sweep.High != state.Sweep.High {
+		s.peaks = [Samples]byte{}
+	}
+	for i, level := range sweep.Levels {
+		s.peaks[i] = max(s.peaks[i], level)
+	}
+	state.Sweep = sweep
 }
 
 func decodeScopeRef(data []byte) (float32, bool) {
@@ -885,37 +912,14 @@ func (a *assembler) add(data []byte, now time.Time) (Sweep, bool) {
 	part := data[1]
 	if part == 1 {
 		a.next, a.count = 0, 0
-		if len(data) != 15 || data[3] > 3 {
+		if len(data) != 15 {
 			return Sweep{}, false
 		}
-		left := [5]byte(data[4:9])
-		negative := left[4]>>4 == 15
-		if negative {
-			left[4] &= 15
+		sweep, ok := decodeScopeHeader(data, now)
+		if !ok || sweep.Low >= sweep.High {
+			return sweep, ok
 		}
-		low, okLow := decimal(left[:])
-		high, okHigh := decimal(data[9:14])
-		if !okLow || !okHigh {
-			return Sweep{}, false
-		}
-		if negative {
-			low = -low
-		}
-		var center int64
-		if data[3] == 0 {
-			center = low
-			low, high = center-high, center+high
-		}
-		if low >= high {
-			return Sweep{}, false
-		}
-		if data[14] == 1 {
-			return Sweep{At: now}, true
-		}
-		if data[14] != 0 {
-			return Sweep{}, false
-		}
-		a.sweep, a.next, a.started = Sweep{Low: low, High: high, Mode: data[3], Center: center}, 2, now
+		a.sweep, a.next, a.started = sweep, 2, now
 		return Sweep{}, false
 	}
 	if a.next == 0 || part != a.next || now.Sub(a.started) > time.Second || len(data) == 3 || a.count+len(data)-3 > Samples {
@@ -939,4 +943,53 @@ func (a *assembler) add(data []byte, now time.Time) (Sweep, bool) {
 		a.next = 0x10
 	}
 	return Sweep{}, false
+}
+
+func decodeScopeHeader(data []byte, now time.Time) (Sweep, bool) {
+	if data[3] > 3 || data[14] > 1 {
+		return Sweep{}, false
+	}
+	left := [5]byte(data[4:9])
+	negative := left[4]>>4 == 15
+	if negative {
+		left[4] &= 15
+	}
+	low, okLow := decimal(left[:])
+	high, okHigh := decimal(data[9:14])
+	if !okLow || !okHigh {
+		return Sweep{}, false
+	}
+	if negative {
+		low = -low
+	}
+	var center int64
+	if data[3] == 0 {
+		center = low
+		low, high = center-high, center+high
+	}
+	if low >= high {
+		return Sweep{}, false
+	}
+	if data[14] == 1 {
+		return Sweep{At: now}, true
+	}
+	return Sweep{Low: low, High: high, Mode: data[3], Center: center, At: now}, true
+}
+
+// DecodeLANSweep decodes the single 490-byte waveform division sent by the MK2 over LAN.
+func DecodeLANSweep(data []byte, now time.Time) (Sweep, bool) {
+	if len(data) != 15+Samples || data[0] != 0 || data[1] != 1 || data[2] != 1 {
+		return Sweep{}, false
+	}
+	sweep, ok := decodeScopeHeader(data, now)
+	if !ok || sweep.Low >= sweep.High {
+		return sweep, ok
+	}
+	for _, level := range data[15:] {
+		if level > 160 {
+			return Sweep{}, false
+		}
+	}
+	copy(sweep.Levels[:], data[15:])
+	return sweep, true
 }

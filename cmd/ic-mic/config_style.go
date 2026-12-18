@@ -23,32 +23,42 @@ func drawConfigCard(r rl.Rectangle) {
 }
 
 func drawConfigButton(r rl.Rectangle, label string, selected, enabled, primary bool) {
-	fill := rl.NewColor(29, 41, 54, 255)
-	edge, ink := configEdge, configText
-	pressed := false
-	if !enabled {
-		fill, edge, ink = rl.NewColor(20, 28, 38, 255), rl.NewColor(42, 55, 68, 255), rl.NewColor(124, 142, 158, 255)
-	} else {
-		if selected || primary {
-			fill, edge = rl.NewColor(21, 64, 76, 255), configAccent
-		}
-		pressed = time.Now().Before(configPressUntil) && rl.CheckCollisionPointRec(configPress, r)
-		if rl.CheckCollisionPointRec(configMouse, r) || pressed {
-			pressed = pressed || rl.IsMouseButtonDown(rl.MouseLeftButton)
-			fill = mix(fill, configAccent, .21)
-			edge = configAccent
-			if pressed {
-				r.Y += 2
-				fill, ink = configAccent, rl.NewColor(9, 31, 40, 255)
-			}
-		}
+	body, ink := drawConfigControl(r, selected, enabled, primary)
+	drawConsoleText(semiboldFont, label, body, 18, ink)
+}
+
+func drawConfigControl(r rl.Rectangle, selected, enabled, primary bool) (rl.Rectangle, rl.Color) {
+	fill, edge, ink := rl.NewColor(27, 38, 50, 255), configEdge, configText
+	line := float32(1.25)
+	body := r
+	hover := rl.CheckCollisionPointRec(configMouse, r)
+	pressOrigin := rl.CheckCollisionPointRec(configPress, r)
+	pressed := enabled && pressOrigin &&
+		(time.Now().Before(configPressUntil) || hover && rl.IsMouseButtonDown(rl.MouseLeftButton))
+	switch {
+	case !enabled:
+		fill, edge, ink = rl.NewColor(18, 24, 33, 255), rl.NewColor(39, 49, 61, 255), rl.NewColor(108, 126, 145, 255)
+	case pressed:
+		fill, edge, ink = configAccent, configAccent, rl.NewColor(9, 31, 40, 255)
+		body.Y += 3
+		body.Height -= 3
+		line = 2
+	case selected:
+		fill, edge = rl.NewColor(22, 65, 77, 255), configAccent
+		line = 2
+	case primary:
+		fill, edge = rl.NewColor(26, 48, 62, 255), rl.NewColor(83, 171, 184, 255)
 	}
-	rl.DrawRectangleRounded(r, .24, 8, fill)
-	rl.DrawRectangleRoundedLinesEx(r, .24, 8, 1.4, edge)
+	if enabled && hover && !pressed {
+		fill, edge = mix(fill, configAccent, .14), configAccent
+	}
+	rl.DrawRectangleRounded(r, .22, 8, rl.NewColor(13, 20, 28, 255))
+	rl.DrawRectangleRounded(body, .22, 8, fill)
+	rl.DrawRectangleRoundedLinesEx(body, .22, 8, line, edge)
 	if selected && enabled && !pressed {
-		rl.DrawRectangleRec(rl.NewRectangle(r.X+10, r.Y+r.Height-5, r.Width-20, 2), configAccent)
+		rl.DrawRectangleRec(rl.NewRectangle(r.X+12, r.Y+r.Height-5, r.Width-24, 3), configAccent)
 	}
-	drawConsoleText(semiboldFont, label, r, 18, ink)
+	return body, ink
 }
 
 func drawConfigStatus(x, y int32, label string, tint rl.Color) {
@@ -56,4 +66,10 @@ func drawConfigStatus(x, y int32, label string, tint rl.Color) {
 	drawText(label, x+19, y, 17, tint)
 }
 
-var configConnectionCard = rl.NewRectangle(36, 91, 1528, 214)
+var configConnectionCard = rl.NewRectangle(36, 96, 1528, 210)
+
+const configFieldLabelY = 151
+
+func drawConfigConnectionDivider() {
+	rl.DrawLine(64, 236, 1536, 236, configEdge)
+}

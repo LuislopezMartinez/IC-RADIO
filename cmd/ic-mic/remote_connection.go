@@ -25,7 +25,13 @@ const (
 	connectionRemoteIP  connectionMode = "remote-ip"
 )
 
-var connectionModes = [...]connectionMode{connectionLocal, connectionRemoteUSB, connectionRemoteIP}
+var connectionModes = [...]struct {
+	mode  connectionMode
+	label string
+}{
+	{connectionLocal, "LOCAL USB"},
+	{connectionRemoteIP, "REMOTE-IP"},
+}
 
 func (s settings) connection() connectionMode {
 	switch s.ConnectionMode {
@@ -42,13 +48,23 @@ func (s settings) connection() connectionMode {
 
 func (s settings) isRemote() bool { return s.connection() != connectionLocal }
 
+func (s *settings) migrateConnectionMode() bool {
+	mode := s.connection()
+	legacy := mode == connectionRemoteUSB
+	if legacy {
+		mode = connectionRemoteIP
+	}
+	s.ConnectionMode, s.RemoteMode = mode, false
+	return legacy
+}
+
 func (a *app) remoteConnected() bool {
 	ip := a.remoteIPState()
 	return a.radio.remote != nil || ip.Connecting || ip.Ready
 }
 
 func connectionModeRect(index int) rl.Rectangle {
-	return configControl(875+225*float32(index), 110)
+	return rl.NewRectangle(1100+225*float32(index), 106, 205, 34)
 }
 
 func (a *app) remoteTarget() (string, string) {
@@ -98,19 +114,25 @@ func validRemoteHost(host string) bool {
 
 func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 	r := &a.radio
-	for index, mode := range connectionModes {
+	for index, option := range connectionModes {
 		if !clicked(mouse, connectionModeRect(index)) {
 			continue
 		}
+		mode := option.mode
 		if mode == a.settings.connection() {
 			return true
 		}
-		if a.settings.connection() == connectionRemoteUSB {
+		if a.settings.isRemote() {
 			a.closeRemoteMonitor()
 		}
 		a.disconnectRadio()
 		a.message = ""
-		a.settings.ConnectionMode, a.settings.RemoteMode = mode, mode == connectionRemoteUSB
+		a.settings.ConnectionMode, a.settings.RemoteMode = mode, false
+		if mode == connectionRemoteIP {
+			a.switchMode("rx")
+			a.stopRemoteAudio()
+			a.message = ""
+		}
 		if mode != connectionLocal {
 			if a.configPanel == configPTT || a.configPanel == configSignal {
 				a.configPanel = configUSB
@@ -122,9 +144,7 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 				a.monitor.Stop()
 			}
 			a.signalSequencer.Stop()
-			if mode == connectionRemoteUSB {
-				a.refreshRemoteMonitor()
-			}
+			a.refreshRemoteMonitor()
 		} else {
 			a.switchMode("tx")
 			a.reconnectAudio()
@@ -229,13 +249,14 @@ func remotePortRect() rl.Rectangle     { return configControl(518, 178) }
 func remotePasswordRect() rl.Rectangle { return rl.NewRectangle(747, 178, 360, 44) }
 
 func (a *app) drawConnectionMode() {
-	for index, mode := range connectionModes {
-		drawConfigButton(connectionModeRect(index), strings.ToUpper(string(mode)), a.settings.connection() == mode, true, false)
+	for index, option := range connectionModes {
+		drawConfigButton(connectionModeRect(index), option.label, a.settings.connection() == option.mode, true, false)
 	}
 }
 
 func (a *app) drawRemoteConfig() {
 	drawConfigCard(configConnectionCard)
+	drawConfigConnectionDivider()
 	drawText("Servidor IC-RADIO por USB", 64, 110, 30, configText)
 	a.drawConnectionMode()
 	host, port := a.remoteTarget()
@@ -245,18 +266,21 @@ func (a *app) drawRemoteConfig() {
 	case editRemotePort:
 		port = a.radio.input + "_"
 	}
-	drawText("SERVIDOR", 64, 150, 16, configMuted)
-	drawText("PUERTO", 518, 150, 16, configMuted)
-	drawText("CONTRASEÑA", 747, 150, 16, configMuted)
-	drawConfigButton(remoteHostRect(), ellipsis(host, 39), a.radio.remoteEdit == editRemoteHost, a.radio.remote == nil, false)
-	drawConfigButton(remotePortRect(), port, a.radio.remoteEdit == editRemotePort, a.radio.remote == nil, false)
+	drawText("SERVIDOR", 64, configFieldLabelY, 16, configMuted)
+	drawText("PUERTO", 518, configFieldLabelY, 16, configMuted)
+	drawText("CONTRASEÑA", 747, configFieldLabelY, 16, configMuted)
+	drawConfigButton(remoteHostRect(), ellipsis(host, 39), a.radio.remoteEdit == editRemoteHost,
+		a.radio.remote == nil && (a.radio.remoteEdit == 0 || a.radio.remoteEdit == editRemoteHost), false)
+	drawConfigButton(remotePortRect(), port, a.radio.remoteEdit == editRemotePort,
+		a.radio.remote == nil && (a.radio.remoteEdit == 0 || a.radio.remoteEdit == editRemotePort), false)
 	password := "INTRODUCIR CONTRASEÑA"
 	if a.radio.remoteEdit == editRemotePassword {
 		password = strings.Repeat("*", min(20, utf8.RuneCountInString(a.radio.input))) + "_"
 	} else if a.radio.remotePassword != "" {
 		password = "********"
 	}
-	drawButton(remotePasswordRect(), password, a.radio.remoteEdit == editRemotePassword)
+	drawConfigButton(remotePasswordRect(), password, a.radio.remoteEdit == editRemotePassword,
+		a.radio.remoteEdit == 0 || a.radio.remoteEdit == editRemotePassword, false)
 	label := "CONECTAR"
 	if a.radio.remote != nil {
 		label = "DESCONECTAR"
@@ -272,7 +296,7 @@ func (a *app) drawRemoteConfig() {
 	if devices.TXOutput == "" {
 		devices.TXOutput = "Sin datos"
 	}
-	drawText("RX  "+ellipsis(devices.RXInput, 44), 64, 241, 17, configText)
-	drawText("TX  "+ellipsis(devices.TXOutput, 44), 518, 241, 17, configText)
-	drawText(ellipsis(a.message, 100), 64, 270, 17, configMuted)
+	drawText("RX  "+ellipsis(devices.RXInput, 44), 64, 249, 17, configText)
+	drawText("TX  "+ellipsis(devices.TXOutput, 44), 518, 249, 17, configText)
+	drawText(ellipsis(a.message, 100), 64, 276, 17, configMuted)
 }

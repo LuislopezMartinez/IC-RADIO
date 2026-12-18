@@ -24,15 +24,20 @@ type remoteAudioMeter struct {
 	value atomic.Value
 }
 
+type audioMeterSample struct {
+	status audioio.Status
+	at     time.Time
+}
+
 func (m *remoteAudioMeter) snapshot() audioio.Status {
-	if status, ok := m.value.Load().(audioio.Status); ok {
-		return status
+	if sample, ok := m.value.Load().(audioMeterSample); ok && time.Since(sample.at) < 500*time.Millisecond {
+		return sample.status
 	}
 	return audioio.Status{InputRMSDBFS: -120, OutputRMSDBFS: -120}
 }
 
 func (m *remoteAudioMeter) reset() {
-	m.value.Store(audioio.Status{InputRMSDBFS: -120, OutputRMSDBFS: -120})
+	m.value.Store(audioMeterSample{})
 }
 
 func (m *remoteAudioMeter) process(samples []float32, process func([]float32)) {
@@ -43,10 +48,10 @@ func (m *remoteAudioMeter) process(samples []float32, process func([]float32)) {
 	start := time.Now()
 	process(samples)
 	load := float32(100 * time.Since(start).Seconds() * remote.AudioSampleRate / float64(len(samples)))
-	m.value.Store(audioio.Status{
+	m.value.Store(audioMeterSample{at: time.Now(), status: audioio.Status{
 		Running: true, SampleRate: remote.AudioSampleRate, BufferFrames: len(samples),
 		InputRMSDBFS: input, OutputRMSDBFS: blockRMSDBFS(samples), CPULoad: load,
-	})
+	}})
 }
 
 func blockRMSDBFS(samples []float32) float32 {
@@ -81,7 +86,7 @@ func remoteDeviceIndex(devices []audioio.Device, saved string) int {
 		}
 		return -1
 	}
-	if len(devices) == 0 {
+	if len(devices) == 0 || len(devices) == 1 && (devices[0].Name == androidMicrophone || devices[0].Name == androidSpeaker) {
 		return -1
 	}
 	return defaultDeviceIndex(devices)
@@ -91,22 +96,39 @@ func (a *app) startRemoteAudio() {
 	a.stopRemoteAudio()
 	rx := &a.radio.rxAudio
 	client := a.radio.remote
-	if client == nil {
+	direct := a.radio.remoteIP
+	if client == nil && direct == nil {
 		return
 	}
-	outputs := a.remoteDevices(false)
-	index := remoteDeviceIndex(outputs, a.settings.RemoteRXOutput)
-	if index < 0 || a.monitor == nil {
-		rx.status.Store("Selecciona una salida de audio disponible")
-		return
-	}
-	if err := a.monitor.StartNamed(outputs[index].Name); err != nil {
-		rx.status.Store("No se pudo abrir la salida de audio: " + err.Error())
-		return
+	var write func([]float32)
+	if direct != nil && a.remoteIPUsesAndroidSpeaker() {
+		write = a.localRXAudio.publishMobile
+	} else {
+		outputs := a.remoteDevices(false)
+		index := remoteDeviceIndex(outputs, a.settings.RemoteRXOutput)
+		if index < 0 || a.monitor == nil {
+			rx.status.Store("Selecciona una salida de audio disponible")
+			return
+		}
+		if err := a.monitor.StartNamed(outputs[index].Name); err != nil {
+			rx.status.Store("No se pudo abrir la salida de audio: " + err.Error())
+			return
+		}
+		write = a.monitor.Write
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	processor := a.rxWDSP
 	rx.cancel, rx.done = cancel, make(chan struct{})
+	if direct != nil {
+		rx.status.Store("Esperando audio RX de la MK2")
+		go func(done chan struct{}) {
+			defer close(done)
+			rx.playIcomRX(ctx, direct.RXAudio(), processor.Process, write, func() bool {
+				return a.radio.txAudio.active.Load() || direct.Snapshot().TX
+			})
+		}(rx.done)
+		return
+	}
 	rx.status.Store("Esperando audio del servidor")
 	go func(done chan struct{}) {
 		defer close(done)
@@ -126,7 +148,7 @@ func (a *app) startRemoteAudio() {
 					playing = true
 				}
 				rx.meter.process(samples, processor.Process)
-				a.monitor.Write(samples)
+				write(samples)
 			})
 			if ctx.Err() != nil {
 				return
@@ -146,16 +168,50 @@ func (a *app) startRemoteAudio() {
 	}(rx.done)
 }
 
+func (rx *remoteRXPlayback) playIcomRX(ctx context.Context, blocks <-chan []float32, process, write func([]float32), transmitting func() bool) {
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case samples, ok := <-blocks:
+			if !ok {
+				rx.status.Store("Conecta en Remote-IP para escuchar la MK2")
+				rx.meter.reset()
+				return
+			}
+			timeout.Reset(2 * time.Second)
+			if transmitting() {
+				rx.meter.reset()
+				continue
+			}
+			rx.status.Store("Recibiendo audio RX de la MK2")
+			rx.meter.process(samples, process)
+			write(samples)
+		case <-timeout.C:
+			rx.meter.reset()
+			rx.status.Store("Sin audio RX de la MK2")
+		}
+	}
+}
+
 func (a *app) stopRemoteAudio() {
 	rx := &a.radio.rxAudio
 	if rx.cancel != nil {
 		rx.cancel()
 		<-rx.done
-		a.monitor.Stop()
+		if a.monitor != nil {
+			a.monitor.Stop()
+		}
 		rx.cancel, rx.done = nil, nil
 	}
 	rx.meter.reset()
-	rx.status.Store("Conecta con el servidor para escuchar la emisora")
+	if a.settings.connection() == connectionRemoteIP {
+		rx.status.Store("Conecta en Remote-IP para escuchar la MK2")
+	} else {
+		rx.status.Store("Conecta con el servidor para escuchar la emisora")
+	}
 }
 
 const (
@@ -175,11 +231,34 @@ func remoteAudioItem(menu, row int) rl.Rectangle {
 	return rl.NewRectangle(rect.X, 160+float32(row)*44, rect.Width, 42)
 }
 
-func (a *app) remoteAudioSelection(menu int) ([]audioio.Device, *string) {
+func (a *app) remoteAudioSelection(menu int) ([]audioio.Device, string) {
 	if menu == remoteInputMenu {
-		return a.remoteDevices(true), &a.settings.RemoteTXInput
+		devices := a.remoteDevices(true)
+		name := a.settings.RemoteTXInput
+		if a.settings.connection() == connectionRemoteIP {
+			// Resolve the Windows default before adding the network endpoint.
+			if name == "" && len(devices) != 0 {
+				name = devices[defaultDeviceIndex(devices)].Name
+			}
+			devices = append([]audioio.Device{{Name: androidMicrophone}}, devices...)
+			if a.settings.RemoteIPMobileTX {
+				name = androidMicrophone
+			}
+		}
+		return devices, name
 	}
-	return a.remoteDevices(false), &a.settings.RemoteRXOutput
+	devices := a.remoteDevices(false)
+	name := a.settings.RemoteRXOutput
+	if a.settings.connection() == connectionRemoteIP {
+		if name == "" && len(devices) != 0 {
+			name = devices[defaultDeviceIndex(devices)].Name
+		}
+		devices = append([]audioio.Device{{Name: androidSpeaker}}, devices...)
+		if a.remoteIPUsesAndroidSpeaker() {
+			name = androidSpeaker
+		}
+	}
+	return devices, name
 }
 
 func (a *app) updateRemoteAudio(mouse rl.Vector2) bool {
@@ -191,7 +270,7 @@ func (a *app) updateRemoteAudio(mouse rl.Vector2) bool {
 				rx.menu = 0
 			} else {
 				rx.menu = menu
-				rx.scroll = initialDeviceScroll(remoteDeviceIndex(devices, *saved), len(devices))
+				rx.scroll = initialDeviceScroll(remoteDeviceIndex(devices, saved), len(devices))
 			}
 			return true
 		}
@@ -200,7 +279,7 @@ func (a *app) updateRemoteAudio(mouse rl.Vector2) bool {
 		return false
 	}
 	menu := rx.menu
-	devices, saved := a.remoteAudioSelection(menu)
+	devices, _ := a.remoteAudioSelection(menu)
 	visible := min(8, len(devices))
 	if wheel := rl.GetMouseWheelMove(); wheel > 0 {
 		rx.scroll = max(0, rx.scroll-1)
@@ -217,11 +296,28 @@ func (a *app) updateRemoteAudio(mouse rl.Vector2) bool {
 	rx.menu = 0
 	for row := range visible {
 		if rl.CheckCollisionPointRec(mouse, remoteAudioItem(menu, row)) {
-			*saved = devices[rx.scroll+row].Name
-			a.save()
+			name := devices[rx.scroll+row].Name
 			if menu == remoteOutputMenu {
+				if a.settings.connection() == connectionRemoteIP {
+					a.settings.RemoteIPMobileRX = name == androidSpeaker
+				}
+				if name != androidSpeaker {
+					a.settings.RemoteRXOutput = name
+				}
 				a.startRemoteAudio()
+			} else {
+				if a.transmitting() {
+					a.message = "Vuelve a RX antes de cambiar de micrófono"
+					return true
+				}
+				if a.settings.connection() == connectionRemoteIP {
+					a.settings.RemoteIPMobileTX = name == androidMicrophone
+				}
+				if name != androidMicrophone {
+					a.settings.RemoteTXInput = name
+				}
 			}
+			a.save()
 			a.refreshRemoteMonitor()
 			return true
 		}
@@ -234,16 +330,23 @@ func (a *app) drawRemoteAudioSelectors(mouse rl.Vector2) {
 		menu               int
 		label, placeholder string
 	}{
-		{remoteOutputMenu, "LOCAL PLAYBACK", "Select speakers or headphones"},
-		{remoteInputMenu, "LOCAL MICROPHONE", "Select microphone"},
+		{remoteOutputMenu, "ALTAVOCES RX", "Seleccionar altavoces o auriculares"},
+		{remoteInputMenu, "MICRÓFONO TX", "Seleccionar micrófono"},
 	} {
 		devices, saved := a.remoteAudioSelection(selector.menu)
-		index := remoteDeviceIndex(devices, *saved)
+		index := remoteDeviceIndex(devices, saved)
 		name := selector.placeholder
+		available := index >= 0
 		if index >= 0 {
 			name = devices[index].Name
+			if name == androidMicrophone || name == androidSpeaker {
+				name = a.mobileAudioLabel(name)
+				available = a.mobilePeer() != nil
+			}
+		} else if saved != "" {
+			name = saved + " · NO DISPONIBLE"
 		}
-		drawSelector(remoteAudioRect(selector.menu), selector.label, name, mouse)
+		drawSelector(remoteAudioRect(selector.menu), selector.label, name, available, mouse)
 	}
 }
 
@@ -253,9 +356,13 @@ func (a *app) drawRemoteAudioMenu() {
 		return
 	}
 	devices, saved := a.remoteAudioSelection(rx.menu)
-	selected := remoteDeviceIndex(devices, *saved)
+	selected := remoteDeviceIndex(devices, saved)
 	for row := range min(8, len(devices)) {
 		item := rx.scroll + row
-		drawConsoleButton(remoteAudioItem(rx.menu, row), ellipsis(devices[item].Name, 60), item == selected, false)
+		name := devices[item].Name
+		if name == androidMicrophone || name == androidSpeaker {
+			name = a.mobileAudioLabel(name)
+		}
+		drawConsoleButton(remoteAudioItem(rx.menu, row), ellipsis(name, 60), item == selected, false)
 	}
 }

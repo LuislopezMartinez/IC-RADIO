@@ -41,7 +41,12 @@ type usbDialSettings struct {
 	Keys           [3]int32    `json:"keys"`
 	BlockVolume    bool        `json:"block_windows_volume,omitempty"`
 	WinUSB         bool        `json:"winusb,omitempty"`
+	Background     bool        `json:"winusb_background_tuning,omitempty"`
 	WinUSBBindings [3]usbEvent `json:"winusb_bindings"`
+}
+
+func (s usbDialSettings) backgroundTuningEnabled() bool {
+	return runtime.GOOS == "windows" && s.WinUSB && s.Background
 }
 
 type usbDial struct {
@@ -60,6 +65,7 @@ type usbDial struct {
 	status           string
 	startError       error
 	events           []usbInputEvent
+	backgroundWheel  wheelTuning
 }
 
 func (a *app) openUSBDial() {
@@ -105,13 +111,14 @@ func (a *app) pollUSBDial() {
 }
 
 func usbActionRect(index int) rl.Rectangle {
-	return rl.NewRectangle(50+505*float32(index), 554, 470, 48)
+	return rl.NewRectangle(64+499*float32(index), 554, 470, 48)
 }
 
-var usbDetectRect = rl.NewRectangle(1090, 413, 245, 44)
-var usbClearRect = configControl(1345, 413)
-var usbBlockVolumeRect = rl.NewRectangle(1010, 811, 545, 44)
-var usbWinUSBRect = rl.NewRectangle(1090, 470, 460, 44)
+var usbDetectRect = rl.NewRectangle(1072, 475, 245, 44)
+var usbClearRect = configControl(1327, 475)
+var usbBlockVolumeRect = rl.NewRectangle(1010, 811, 522, 44)
+var usbWinUSBRect = rl.NewRectangle(1072, 421, 460, 44)
+var usbBackgroundRect = rl.NewRectangle(1072, 475, 460, 44)
 
 func (a *app) updateUSBDialConfig(mouse rl.Vector2) {
 	d := &a.usbDial
@@ -126,6 +133,13 @@ func (a *app) updateUSBDialConfig(mouse rl.Vector2) {
 			}
 		}
 		d.learning, d.keyLearning, d.baseline, d.status = 0, 0, nil, ""
+		a.syncUSBDialWindowState()
+		a.save()
+		return
+	}
+	if runtime.GOOS == "windows" && a.settings.USBDial.WinUSB && clicked(mouse, usbBackgroundRect) {
+		a.settings.USBDial.Background = !a.settings.USBDial.Background
+		a.syncUSBDialWindowState()
 		a.save()
 		return
 	}
@@ -238,7 +252,7 @@ func (a *app) updateDialBindings(mouse rl.Vector2, bindings *[3]usbEvent) {
 func (a *app) drawUSBDialConfig() {
 	d := &a.usbDial
 	drawConfigCard(configContentRect)
-	drawText("Mando USB de sintonía", 64, 413, 31, configText)
+	drawText("Mando USB de sintonía", 64, 421, 30, configText)
 	rl.DrawLine(64, 665, 1532, 665, configEdge)
 	a.drawTuningKeys()
 	if runtime.GOOS == "windows" {
@@ -247,15 +261,19 @@ func (a *app) drawUSBDialConfig() {
 			label = "WINUSB ACTIVO · VOLVER A HID"
 		}
 		drawButton(usbWinUSBRect, label, a.settings.USBDial.WinUSB)
+		if a.settings.USBDial.WinUSB {
+			drawButton(usbBackgroundRect, "SINTONIZAR EN SEGUNDO PLANO", a.settings.USBDial.Background)
+			drawText("También con IC-RADIO minimizado", 1072, 529, 17, configMuted)
+		}
 	}
 	if a.settings.USBDial.WinUSB {
 		status := d.winUSBStatus.message
 		if status == "" {
 			status = "Buscando interfaz WinUSB…"
 		}
-		drawText(ellipsis(status, 90), 50, 473, 18, color.text)
+		drawText(ellipsis(status, 64), 64, 470, 18, configText)
 		if d.winUSBStatus.connected {
-			drawText("Windows entrega los informes de MI_04 a IC-RADIO por WinUSB.", 50, 502, 17, color.green)
+			drawText("Windows entrega los informes de MI_04 a IC-RADIO por WinUSB.", 64, 502, 17, color.green)
 			a.drawDialBindings(a.settings.USBDial.WinUSBBindings)
 		}
 		return
@@ -273,7 +291,7 @@ func (a *app) drawUSBDialConfig() {
 		drawText(hint, 1010, 787, 15, color.muted)
 	}
 	if d.startError != nil {
-		drawText(ellipsis("Captura HID no disponible: "+d.startError.Error(), 108), 50, 477, 18, color.muted)
+		drawText(ellipsis("Captura HID no disponible: "+d.startError.Error(), 76), 64, 470, 18, configMuted)
 		return
 	}
 	detect, clearLabel := "DETECTAR MANDO", "OLVIDAR MANDO"
@@ -301,12 +319,12 @@ func (a *app) drawUSBDialConfig() {
 			}
 		}
 	}
-	drawText(ellipsis(deviceLabel, 95), 50, 473, 18, color.text)
-	drawText(captureLabel, 50, 502, 17, color.amber)
+	drawText(ellipsis(deviceLabel, 76), 64, 470, 18, configText)
+	drawText(captureLabel, 64, 502, 17, color.amber)
 	if len(d.paths) > 0 {
 		a.drawDialBindings(a.settings.USBDial.Bindings)
 	} else {
-		drawText(ellipsis(d.status, 120), 50, 630, 18, color.muted)
+		drawText(ellipsis(d.status, 120), 64, 630, 18, configMuted)
 	}
 }
 
@@ -322,12 +340,12 @@ func (a *app) drawDialBindings(bindings [3]usbEvent) {
 		}
 		drawButton(usbActionRect(i), label+"  ·  "+action, d.learning == i+1)
 	}
-	drawText(ellipsis(d.status, 120), 50, 630, 18, color.muted)
+	drawText(ellipsis(d.status, 120), 64, 630, 18, configMuted)
 }
 
 func (a *app) tuneExternalDial(frequency int64, canTune bool) {
 	d := &a.usbDial
-	if !rl.IsWindowFocused() {
+	if !rl.IsWindowFocused() || rl.IsWindowMinimized() {
 		return
 	}
 	bindings := a.settings.USBDial.Bindings
@@ -387,6 +405,49 @@ func (a *app) tuneExternalDial(frequency int64, canTune bool) {
 			a.applyDialAction(action, frequency, canTune)
 			d.keyRepeatAt[action] = now.Add(tuningKeyRepeatInterval)
 		}
+	}
+}
+
+func (a *app) syncUSBDialWindowState() {
+	a.usbDial.backgroundWheel = wheelTuning{}
+	if a.settings.USBDial.backgroundTuningEnabled() {
+		rl.SetWindowState(rl.FlagWindowAlwaysRun)
+	} else {
+		rl.ClearWindowState(rl.FlagWindowAlwaysRun)
+	}
+}
+
+func (a *app) updateBackgroundUSBDial(now time.Time, foreground bool) {
+	d := &a.usbDial
+	s := a.settings.USBDial
+	r := &a.radio
+	if foreground || !s.backgroundTuningEnabled() || !d.winUSBStatus.connected ||
+		d.learning != 0 || a.transmitting() || r.swr.cancel != nil {
+		d.backgroundWheel = wheelTuning{}
+		return
+	}
+	state, online := r.snapshot()
+	frequency := rxTuningFrequency(state, now)
+	if !online || !state.TXKnown || state.TX || state.PowerPending || state.PoweredOff || frequency <= 0 {
+		d.backgroundWheel = wheelTuning{}
+		return
+	}
+	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
+	for _, event := range d.events {
+		if event.Path != winUSBDialPath || event.Code == "" || event.usbEvent == s.WinUSBBindings[usbToggle] {
+			continue
+		}
+		switch event.usbEvent {
+		case s.WinUSBBindings[usbRaise]:
+			d.backgroundWheel.queue(now, frequency, step, 1)
+		case s.WinUSBBindings[usbLower]:
+			d.backgroundWheel.queue(now, frequency, step, -1)
+		}
+	}
+	display := state
+	display.Frequency = frequency
+	if d.backgroundWheel.update(now, display, func(hz int64) bool { return r.commitTuning(state, hz) }) {
+		a.message = "La emisora no ha confirmado la frecuencia solicitada"
 	}
 }
 

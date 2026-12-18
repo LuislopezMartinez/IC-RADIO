@@ -36,7 +36,11 @@ type udpLink struct {
 }
 
 func openLink(localIP net.IP) (*udpLink, error) {
-	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: localIP})
+	return listenLink(&net.UDPAddr{IP: localIP})
+}
+
+func listenLink(address *net.UDPAddr) (*udpLink, error) {
+	conn, err := net.ListenUDP("udp4", address)
 	if err != nil {
 		return nil, err
 	}

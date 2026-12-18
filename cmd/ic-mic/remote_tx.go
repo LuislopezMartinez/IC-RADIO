@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/mobile"
 )
 
 type remoteTX struct {
@@ -19,6 +20,8 @@ type remoteTX struct {
 	stopPreview func()
 	ending      atomic.Bool
 	meter       remoteAudioMeter
+	android     *mobile.Peer
+	androidPTT  bool
 }
 
 func (a *app) transmitting() bool {
@@ -43,13 +46,31 @@ func (a *app) setRemoteTX(enabled bool) bool {
 	}
 	client := a.radio.remote
 	state, online := a.radio.snapshot()
-	if client == nil || !online || state.PowerPending || !state.TXKnown || state.TX || state.Tuner == 2 {
+	var transmit func(context.Context, <-chan []byte) error
+	if direct := a.radio.remoteIP; direct != nil {
+		ip := direct.Snapshot()
+		if !ip.Ready || !ip.TXKnown || ip.TX || !ip.AudioReady || ip.Tuning || ip.ChangingMode {
+			a.message = "La MK2 debe estar en recepción y con el audio Ethernet activo"
+			return false
+		}
+		transmit = direct.Transmit
+	} else if client != nil && online && !state.PowerPending && state.TXKnown && !state.TX && state.Tuner != 2 {
+		transmit = client.Transmit
+	}
+	if transmit == nil {
 		a.message = "La emisora remota debe estar conectada y en recepción"
 		return false
 	}
 	inputs := a.remoteDevices(true)
 	index := remoteDeviceIndex(inputs, a.settings.RemoteTXInput)
-	if index < 0 {
+	var phone *mobile.Peer
+	if a.remoteIPUsesAndroid() {
+		phone = a.mobilePeer()
+		if phone == nil {
+			a.message = "Micrófono Android desconectado"
+			return false
+		}
+	} else if index < 0 {
 		a.message = "Selecciona un micrófono en la pestaña Audio"
 		return false
 	}
@@ -67,7 +88,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 	} else {
 		processor.cancelFade()
 	}
-	stopMic, err := openRemoteMic(inputs[index].Name, func(samples []float32) {
+	process := func(samples []float32) {
 		if tx.ending.Load() {
 			clear(samples)
 		}
@@ -76,20 +97,46 @@ func (a *app) setRemoteTX(enabled bool) bool {
 			monitor = output
 		}
 		tx.meter.process(samples, func(block []float32) { processor.process(block, monitor) })
-	}, blocks)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), maxTXDuration)
+	var ready <-chan struct{}
+	var stopMic func()
+	var err error
+	if phone != nil {
+		phone.ResetMic()
+		ready, stopMic = startRemoteAndroidMic(ctx, phone, process, blocks)
+	} else {
+		stopMic, err = openRemoteMic(inputs[index].Name, process, blocks)
+	}
 	if err != nil {
+		cancel()
 		sequencer.Stop()
 		processor.cancelFade()
 		a.resumeRemoteMicPreview()
 		a.message = "No se pudo abrir el micrófono: " + err.Error()
 		return false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), maxTXDuration)
 	tx.cancel, tx.done, tx.stopMic = cancel, make(chan error, 1), stopMic
+	tx.android = phone
 	tx.blocks = blocks
 	a.txSince = time.Now()
 	tx.active.Store(true)
-	go func(done chan error) { done <- client.Transmit(ctx, blocks) }(tx.done)
+	go func(done chan error) {
+		if ready != nil {
+			timer := time.NewTimer(mobileMicStartTimeout)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				done <- nil
+				return
+			case <-timer.C:
+				done <- errors.New("el micrófono Android no envió audio")
+				return
+			case <-ready:
+			}
+		}
+		done <- transmit(ctx, blocks)
+	}(tx.done)
 	a.message = "PTT remoto solicitado"
 	return true
 }
@@ -97,6 +144,11 @@ func (a *app) setRemoteTX(enabled bool) bool {
 func (a *app) releaseRemoteTX() {
 	tx := &a.radio.txAudio
 	if !tx.active.Load() || tx.ending.Load() {
+		return
+	}
+	if a.radio.remoteIP != nil {
+		tx.cancel()
+		a.message = "Esperando confirmación de RX de la MK2"
 		return
 	}
 	end := a.settings.Signaling.End
@@ -170,7 +222,7 @@ func (a *app) startRemoteMonitor() error {
 func (a *app) startRemoteMicPreview() error {
 	tx := &a.radio.txAudio
 	output := tx.monitor.Load()
-	if output == nil || tx.active.Load() || tx.stopPreview != nil {
+	if output == nil || tx.active.Load() || tx.stopPreview != nil || a.remoteIPUsesAndroid() {
 		return nil
 	}
 	inputs := a.remoteDevices(true)
@@ -229,6 +281,7 @@ func (a *app) stopRemoteTX() {
 		tx.stopMic()
 	}
 	tx.cancel, tx.done, tx.stopMic = nil, nil, nil
+	tx.android, tx.androidPTT = nil, false
 	tx.blocks = nil
 	tx.active.Store(false)
 	tx.ending.Store(false)

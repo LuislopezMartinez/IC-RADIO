@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/icomlan"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/swr"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -27,9 +28,34 @@ func interpolateMeter(raw int, points ...[2]float64) float64 {
 	return points[len(points)-1][1]
 }
 
+func txPowerPercent(raw int) float64 {
+	return interpolateMeter(raw, [2]float64{0, 0}, [2]float64{143, 50}, [2]float64{213, 100})
+}
+
+func (a *app) remoteIPModulationStatus(state civ.State, ip icomlan.State) string {
+	if !state.TX || !a.radio.txAudio.active.Load() {
+		return ""
+	}
+	if warning := ip.ModulationWarning(); warning != "" {
+		return warning
+	}
+	now := time.Now()
+	if now.Sub(ip.TXAudioAt) >= 500*time.Millisecond {
+		return "TX confirmado · esperando audio por Ethernet"
+	}
+	at := state.MeterAt[0x11]
+	if at.Before(state.TXSince) || now.Sub(at) >= 1500*time.Millisecond {
+		return "Audio enviado por Ethernet · sin lectura de Po de la emisora"
+	}
+	if state.Meters[0x11] == 0 {
+		return "Audio enviado por Ethernet · la emisora mide Po 0 %"
+	}
+	return ""
+}
+
 func txReadings(state civ.State, online bool, now time.Time) [6]txReading {
 	raw := state.Meters
-	po := interpolateMeter(raw[0x11], [2]float64{0, 0}, [2]float64{143, 50}, [2]float64{213, 100})
+	po := txPowerPercent(raw[0x11])
 	volts := interpolateMeter(raw[0x15], [2]float64{0, 0}, [2]float64{13, 10}, [2]float64{241, 16})
 	amps := interpolateMeter(raw[0x16], [2]float64{0, 0}, [2]float64{97, 10}, [2]float64{146, 15}, [2]float64{241, 25})
 	comp := interpolateMeter(raw[0x14], [2]float64{0, 0}, [2]float64{130, 15}, [2]float64{241, 30})

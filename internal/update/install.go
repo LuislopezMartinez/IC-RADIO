@@ -47,15 +47,21 @@ func Apply(target, source, work string) (err error) {
 		}
 		_ = os.RemoveAll(backup)
 	}()
-	for _, name := range packageFiles {
+	files := packageFiles
+	const opusRuntime = "runtime/libopus.dll"
+	if info, statErr := os.Stat(filepath.Join(source, opusRuntime)); statErr == nil && info.Mode().IsRegular() {
+		files = append(append([]string(nil), files...), opusRuntime)
+	}
+	for _, name := range files {
 		old := filepath.Join(backup, name)
 		if err := os.MkdirAll(filepath.Dir(old), 0o755); err != nil {
 			return err
 		}
-		if err := os.Rename(filepath.Join(target, name), old); err != nil {
+		if err := os.Rename(filepath.Join(target, name), old); err == nil {
+			backedUp = append(backedUp, name)
+		} else if name != opusRuntime || !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("back up %s: %w", name, err)
 		}
-		backedUp = append(backedUp, name)
 		if err := os.Rename(filepath.Join(source, name), filepath.Join(target, name)); err != nil {
 			return fmt.Errorf("install %s: %w", name, err)
 		}

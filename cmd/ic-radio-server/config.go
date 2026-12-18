@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/LuislopezMartinez/IC-RADIO/internal/icomlan"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/ptt"
-	"github.com/LuislopezMartinez/IC-RADIO/internal/remote"
 )
 
 type configuration struct {
@@ -56,11 +56,15 @@ func validPassword(password string) bool {
 	return len(password) >= 8 && len(password) <= 128 && strings.TrimSpace(password) == password
 }
 
-func promptPassword(reader *bufio.Scanner, out io.Writer, saved string) (string, error) {
+func promptPassword(reader *bufio.Scanner, out io.Writer, saved string, lan bool) (string, error) {
 	keep := passwordCheck(saved) != nil
 	fmt.Fprintln(out, "\nContraseña de acceso")
 	fmt.Fprintln(out, "   Escribe la misma contraseña en el servidor y en CFG de IC-RADIO.")
-	fmt.Fprintln(out, "   Usa de 8 a 128 caracteres, sin espacios al principio ni al final.")
+	if lan {
+		fmt.Fprintln(out, "   Usa de 8 a 16 caracteres ASCII, sin espacios al principio ni al final.")
+	} else {
+		fmt.Fprintln(out, "   Usa de 8 a 128 caracteres, sin espacios al principio ni al final.")
+	}
 	if keep {
 		fmt.Fprintln(out, "   Pulsa Enter para conservar la contraseña guardada.")
 	}
@@ -82,7 +86,7 @@ func promptPassword(reader *bufio.Scanner, out io.Writer, saved string) (string,
 		if password == "" && keep {
 			return saved, nil
 		}
-		if validPassword(password) {
+		if validPassword(password) && (!lan || icomlan.ValidCredential(password)) {
 			return passwordVerifier(password)
 		}
 		fmt.Fprintln(out, "Introduce una contraseña válida. Debe tener al menos 8 caracteres.")
@@ -98,7 +102,7 @@ func configPath() (string, error) {
 }
 
 func loadConfiguration() configuration {
-	defaults := configuration{COM: "COM3", CIV: "94", Port: remote.DefaultPort}
+	defaults := configuration{COM: "COM3", CIV: "94", Port: strconv.Itoa(icomlan.DefaultPort)}
 	path, err := configPath()
 	if err != nil {
 		return defaults

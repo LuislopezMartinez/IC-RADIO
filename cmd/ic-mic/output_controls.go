@@ -43,7 +43,7 @@ func (a *app) updateOutputControls(mouse rl.Vector2, state civ.State, online boo
 	if !control.tunerRequested.IsZero() && (state.TunerAt.After(control.tunerRequested) || now.Sub(control.tunerRequested) > 2*time.Second) {
 		control.tunerRequested = time.Time{}
 	}
-	canAdjust := online && state.TXKnown && !state.TX && !a.ptt.TX() && state.Tuner != 2
+	canAdjust := online && state.TXKnown && !state.TX && !a.transmitting() && state.Tuner != 2
 	if !canAdjust || !rl.IsWindowFocused() {
 		control.dragging = false
 		return

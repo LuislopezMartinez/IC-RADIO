@@ -56,27 +56,7 @@ func openRemoteMic(name string, process func([]float32), blocks chan []byte) (fu
 			samples[i] = math.Float32frombits(binary.LittleEndian.Uint32(pcm[i*4:]))
 		}
 		process(samples)
-		if blocks == nil {
-			return
-		}
-		block := make([]byte, len(samples)*2)
-		for i, sample := range samples {
-			if math.IsNaN(float64(sample)) {
-				sample = 0
-			}
-			value := int16(max(-32768, min(32767, float64(sample)*32768)))
-			binary.LittleEndian.PutUint16(block[i*2:], uint16(value))
-		}
-		select {
-		case blocks <- block:
-		default:
-			// Discard stale audio when the network cannot keep up.
-			select {
-			case <-blocks:
-			default:
-			}
-			blocks <- block
-		}
+		queueRemotePCM(blocks, samples)
 	}})
 	if err != nil {
 		freeID()

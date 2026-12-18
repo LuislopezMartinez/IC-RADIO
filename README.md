@@ -1,6 +1,6 @@
 # IC-RADIO
 
-IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and PTT over RTS or DTR. Local mode connects directly over USB. Remote-USB uses the included server. Remote-IP connects to the IC-7300MK2 over Ethernet for frequency control.
+IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and PTT over RTS or DTR. Local USB connects directly over USB. Remote-IP connects over Ethernet to a MK2 or to the included server bridging a classic IC-7300 over USB.
 
 ![IC-RADIO Operation view showing the NOISE FLOOR slider and redesigned VFO controls](assets/screenshots/ic-radio-interface.png)
 
@@ -102,7 +102,11 @@ the multimedia USB interface directly. Windows must bind WinUSB to
 [Zadig](https://github.com/pbatard/libwdi/wiki/Zadig). Select only interface 4
 and keep the composite parent and other interfaces on their existing drivers.
 Once CFG shows the WinUSB connection, test the existing assignments or learn
-the three actions. To return to standard multimedia operation, restore the
+the three actions. Enable **SINTONIZAR EN SEGUNDO PLANO** in **CFG → Mando USB**
+to tune from the LiebeWH while another app has focus or IC-RADIO is minimized.
+Background tuning uses the selected step and requires a connected radio in RX
+in Local USB mode. The dial button and keyboard shortcuts remain
+available in the foreground as before. To return to standard multimedia operation, restore the
 HID driver on interface 4 in Device Manager and switch CFG back to HID.
 
 In **Operación**, use **RF POWER** to adjust the radio's output setting over CI-V. **TUNER** toggles the internal tuner and **TUNE** starts a tuning cycle. In **CFG**, **VFO INICIAL** lets you choose A, B, or manual selection when connecting.
@@ -148,13 +152,17 @@ The Windows ZIP includes `ic-radio-server.exe`. Run it on the Windows PC connect
 
 The [Android microphone](android/README.md) connects by Wi-Fi to the local Windows console. It plays RX audio, sends microphone audio through the console's TX processing and follows its configured PTT mode.
 
-Open `ic-radio.exe`, select **REMOTE-USB** in **CFG**, and enter the server port (default `7300`) and password. The former remote mode loads as Remote-USB with its saved settings. Use `127.0.0.1` on the server PC or the **LAN address** shown by the server on another PC. If Windows Firewall prompts for access, allow the server on private networks. Use Remote-USB on a trusted LAN because the connection uses HTTP. Keep the server port off the public internet. The server handles CI-V and, when the radio's USB audio devices are available, RX audio, microphone TX and PTT, and SWR sweeps. Close other applications using the radio's COM port before starting the server.
+In **CFG → REMOTE-IP**, enter the server PC's LAN address, the control port printed by the server, username `ic-radio` and your server password. Set the client CI-V address to `B6`. The server uses the configured USB address (normally `94`) to talk to the physical IC-7300. New configurations default to UDP ports `50001` for control, `50002` for CI-V and `50003` for audio. Existing installations retain the configured base port. Connect from the header. Use a private LAN or a VPN that preserves the client UDP ports. Icom LAN authentication does not encrypt the transport.
+
+The bridge provides CI-V, spectrum, RX audio, and microphone TX and PTT when the selected USB audio devices and USB SEND are configured. The header uses CI-V over USB to turn the classic radio off and wake it again. The server stays reachable over the network while the radio is off. The automatic SWR test runs on the USB host and reports progress to the Remote-IP console. The server can still be started with `-legacy-http` for older clients. To migrate a console formerly set to Remote-USB, use Remote-IP and enter the server's UDP settings and credentials. Close other applications using the radio's COM port before starting the server.
 
 ### Direct IC-7300MK2 connection
 
-On the radio, enable **Network Control** under **SET → Network → Remote Settings**, configure a network user and password, and restart the radio if prompted. In **CFG → REMOTE-IP**, enter the radio's LAN address and network credentials. The factory defaults are UDP control port `50001` and CI-V address `B6`. The app uses the CI-V port reported by the radio. Remote-IP has its own connection settings and keeps the password in memory for the current app session.
+On the radio, enable **Network Control** under **SET → Network → Remote Settings**, configure a network user and password, and restart the radio if prompted. In **CFG → REMOTE-IP**, enter the radio's LAN address and network credentials. The factory defaults are UDP control port `50001` and CI-V address `B6`. The app uses the CI-V and audio ports reported by the radio. Direct MK2 audio uses 16 kHz mono LPCM16 in both directions. The Remote-IP bridge and the Android Wi-Fi link negotiate 48 kHz mono Opus at a target bitrate of 24 kbps in both directions. Each link uses its existing 48 kHz mono LPCM16 format when Opus is unavailable on either end. Opus requires the bundled runtime/libopus.dll on Windows and compatible platform codecs on Android 10 or later. On Windows, Remote-IP saves the last successful password using DPAPI and associates it with the address, port and user.
 
-With the radio powered on, select **CONECTAR** in CFG. Under **OPERACIÓN**, click the displayed frequency, enter Hz or MHz (for example, `14074000` or `14.074`), and press Enter. Remote-IP currently supports reading and changing the operating frequency.
+With the radio powered on, select **CONECTAR** in CFG. Under **OPERACIÓN**, click the displayed frequency, enter Hz or MHz (for example, `14074000` or `14.074`), and press Enter. Click the mode to change it. The display reports the mode confirmed by the radio, including `-D` when data mode is active.
+
+Remote-IP displays the MK2 spectrum and waterfall in the same **OPERACIÓN** view as USB mode. Click the trace or waterfall to tune to the selected frequency.
 
 
 ## PTT safety

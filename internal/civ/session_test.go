@@ -2,9 +2,24 @@ package civ
 
 import (
 	"bytes"
+	"context"
 	"testing"
 	"time"
 )
+
+func TestBridgeExchangeUsesThePhysicalSerialAddress(t *testing.T) {
+	s, err := Start(&powerTestPort{on: true}, 0x94)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	reply, err := s.Exchange(ctx, []byte{3})
+	if err != nil || !bytes.Equal(reply, []byte{3, 0, 0x50, 0x10, 7, 0}) {
+		t.Fatalf("CI-V bridge exchange: %x, %v", reply, err)
+	}
+}
 
 // powerTestPort simulates a radio whose USB serial port stays open in standby.
 type powerTestPort struct {

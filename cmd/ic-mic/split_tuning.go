@@ -272,6 +272,22 @@ func splitDigitAt(hz int64, mouse rl.Vector2) int64 {
 	return frequencyDigitAt(hz, mouse)
 }
 
+func nearestSplitDigit(hz int64, x float32) int64 {
+	var step int64
+	best := float32(1e9)
+	for _, glyph := range splitFrequencyGlyphs(hz) {
+		if glyph.step == 0 {
+			continue
+		}
+		center := glyph.cell.X + glyph.cell.Width/2
+		distance := max(center-x, x-center)
+		if distance < best {
+			step, best = glyph.step, distance
+		}
+	}
+	return step
+}
+
 func drawSplitMarkers(graph, waterfall rl.Rectangle, sweep civ.Sweep, state civ.State, rx, confirmedRX, tx int64) {
 	if rx >= sweep.Low && rx <= sweep.High && rx > 0 {
 		x := rfFrequencyX(waterfall, sweep, rx)

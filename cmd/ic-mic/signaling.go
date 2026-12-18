@@ -358,6 +358,12 @@ func signalPaletteRect(index int) rl.Rectangle {
 func signalTimelineRect() rl.Rectangle  { return rl.NewRectangle(45, 475, 1070, 182) }
 func signalInspectorRect() rl.Rectangle { return rl.NewRectangle(1135, 455, 420, 390) }
 
+var (
+	signalStartTab = rl.NewRectangle(340, 413, 315, 38)
+	signalEndTab   = rl.NewRectangle(665, 413, 315, 38)
+	signalEnable   = rl.NewRectangle(990, 413, 125, 38)
+)
+
 func signalBlockRect(index, count int) rl.Rectangle {
 	width, gap := signalBlockSize(count)
 	total := float32(count)*width + float32(max(0, count-1))*gap
@@ -377,13 +383,13 @@ func signalBlockSize(count int) (float32, float32) {
 }
 
 func (a *app) updateSignalEditor(mouse rl.Vector2) {
-	if clicked(mouse, rl.NewRectangle(340, 397, 315, 52)) {
+	if clicked(mouse, signalStartTab) {
 		a.signalTab, a.signalSelected = "start", -1
 	}
-	if clicked(mouse, rl.NewRectangle(665, 397, 315, 52)) {
+	if clicked(mouse, signalEndTab) {
 		a.signalTab, a.signalSelected = "end", -1
 	}
-	if clicked(mouse, rl.NewRectangle(990, 397, 125, 52)) {
+	if clicked(mouse, signalEnable) {
 		if a.signalTab == "end" {
 			a.settings.Signaling.EndEnabled = !a.settings.Signaling.EndEnabled
 		} else {
@@ -619,11 +625,9 @@ func signalPianoBlackKeys() []signalBlackKey {
 
 func (a *app) drawSignalEditor(mouse rl.Vector2) {
 	drawConfigCard(configContentRect)
-	drawMilitaryText("SONIC SEQUENCER", 50, 402, 28, color.text)
-	startTab := rl.NewRectangle(340, 397, 315, 52)
-	endTab := rl.NewRectangle(665, 397, 315, 52)
-	drawButton(startTab, "AL PULSAR PTT  ·  APERTURA", a.signalTab != "end")
-	drawButton(endTab, "AL SOLTAR PTT  ·  CIERRE", a.signalTab == "end")
+	drawMilitaryText("SONIC SEQUENCER", 55, 418, 28, color.text)
+	drawButton(signalStartTab, "AL PULSAR PTT  ·  APERTURA", a.signalTab != "end")
+	drawButton(signalEndTab, "AL SOLTAR PTT  ·  CIERRE", a.signalTab == "end")
 	enabled := a.settings.Signaling.StartEnabled
 	if a.signalTab == "end" {
 		enabled = a.settings.Signaling.EndEnabled
@@ -632,7 +636,7 @@ func (a *app) drawSignalEditor(mouse rl.Vector2) {
 	if enabled {
 		state = "ACTIVO"
 	}
-	drawButton(rl.NewRectangle(990, 397, 125, 52), state, enabled)
+	drawButton(signalEnable, state, enabled)
 	sequenceHelp := "PRIMERO SUENA ESTA MELODÍA · DESPUÉS SE ABRE EL MICRÓFONO"
 	if a.signalTab == "end" {
 		sequenceHelp = "PRIMERO SE CIERRA EL MICRÓFONO · DESPUÉS SUENA ESTA MELODÍA"

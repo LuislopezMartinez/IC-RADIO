@@ -10,11 +10,11 @@ func TestTXScopeRestoresPreviousMode(t *testing.T) {
 	for _, previous := range []byte{1, 2, 3} {
 		now := time.Now()
 		state := State{TXKnown: true, ScopeDuringTX: true, ScopeMode: previous, ScopeModeAt: now}
-		var controller txScopeMode
+		var controller TXScopeMode
 		check := func(want []byte) {
 			t.Helper()
 			now = now.Add(100 * time.Millisecond)
-			if got := controller.command(state, now); !bytes.Equal(got, want) {
+			if got := controller.Command(state, now); !bytes.Equal(got, want) {
 				t.Fatalf("mode %d: got %x, want %x", previous, got, want)
 			}
 		}

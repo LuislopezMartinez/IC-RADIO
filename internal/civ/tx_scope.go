@@ -2,7 +2,8 @@ package civ
 
 import "time"
 
-type txScopeMode struct {
+// TXScopeMode manages the temporary CENTER mode and its restoration.
+type TXScopeMode struct {
 	previous byte
 	changed  bool
 	wasTX    bool
@@ -10,7 +11,7 @@ type txScopeMode struct {
 	verify   bool
 }
 
-func (c *txScopeMode) command(state State, now time.Time) []byte {
+func (c *TXScopeMode) Command(state State, now time.Time) []byte {
 	if !state.TXKnown {
 		return nil
 	}
@@ -26,7 +27,7 @@ func (c *txScopeMode) command(state State, now time.Time) []byte {
 		return []byte{0x27, 0x14, 0}
 	}
 	if !state.TX && state.ScopeMode == c.previous && !c.sent.IsZero() && state.ScopeModeAt.After(c.sent) {
-		*c = txScopeMode{}
+		*c = TXScopeMode{}
 		return nil
 	}
 	if state.TX && state.ScopeMode == 0 && !state.ScopeModeAt.IsZero() && now.Sub(state.ScopeModeAt) < 3*time.Second {
@@ -48,4 +49,11 @@ func (c *txScopeMode) command(state State, now time.Time) []byte {
 	}
 	c.verify = true
 	return []byte{0x27, 0x14, 0, target}
+}
+
+func (c *TXScopeMode) RestoreCommand() []byte {
+	if !c.changed {
+		return nil
+	}
+	return []byte{0x27, 0x14, 0, c.previous}
 }

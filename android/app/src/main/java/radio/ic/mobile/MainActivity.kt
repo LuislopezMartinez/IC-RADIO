@@ -19,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -36,6 +37,11 @@ class MainActivity : ComponentActivity() {
     private lateinit var ptt: Button
     private lateinit var status: TextView
     private lateinit var detail: TextView
+    private lateinit var connectionPanel: LinearLayout
+    private lateinit var connectionToggle: Button
+    private lateinit var linkIndicator: Indicator
+    private lateinit var micIndicator: Indicator
+    private var route: RadioRoute? = null
     private lateinit var savedRadio: SavedRadio
     private var link: RadioLink? = null
     private var connection: PairingCode? = null
@@ -85,7 +91,15 @@ class MainActivity : ComponentActivity() {
             addView(column)
         }
         column.addView(text("IC-RADIO", 30, ink, true))
-        column.addView(text("Micrófono Wi-Fi", 16, muted))
+        connectionToggle = button("Configurar conexión", surface).apply {
+            setOnClickListener { setConnectionPanel(connectionPanel.visibility != View.VISIBLE) }
+        }
+        column.addView(connectionToggle, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
+        connectionPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        column.addView(connectionPanel)
 
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -97,11 +111,11 @@ class MainActivity : ComponentActivity() {
         port.setText(savedRadio.port)
         fields.addView(host, LinearLayout.LayoutParams(0, dp(52), 1f))
         fields.addView(port, LinearLayout.LayoutParams(dp(96), dp(52)).apply { marginStart = dp(8) })
-        column.addView(fields)
+        connectionPanel.addView(fields)
         key = field("Clave de IC-RADIO", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         key.setText(savedRadio.password())
         key.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        column.addView(key, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+        connectionPanel.addView(key, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
         connect = button("Conectar", surface).apply {
             setOnClickListener {
                 if (connection != null) disconnect() else requestConnection()
@@ -122,11 +136,20 @@ class MainActivity : ComponentActivity() {
                     .setOrientationLocked(true))
             }
         }
-        column.addView(LinearLayout(this).apply {
+        connectionPanel.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             addView(connect, LinearLayout.LayoutParams(0, -1, 1f))
             addView(scan, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(8) })
         }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(12) })
+
+        linkIndicator = Indicator("Enlace", R.drawable.ic_link)
+        micIndicator = Indicator("Micrófono TX", R.drawable.ic_tx_source)
+        column.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isBaselineAligned = false
+            addView(linkIndicator.card, LinearLayout.LayoutParams(0, -1, 1f))
+            addView(micIndicator.card, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(8) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
 
         status = text("DESCONECTADO", 21, muted, true).apply { gravity = Gravity.CENTER }
         column.addView(status, LinearLayout.LayoutParams(-1, dp(38)).apply { topMargin = dp(22) })
@@ -148,7 +171,7 @@ class MainActivity : ComponentActivity() {
             }
             installPTTGesture(this)
         }
-        column.addView(ptt, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(20) })
+        column.addView(ptt, LinearLayout.LayoutParams(-1, dp(150), 1f).apply { topMargin = dp(16) })
         setContentView(scroll)
         column.requestFocus()
         render()
@@ -250,15 +273,17 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (link === active) {
                     if (!authenticated) saveFailed = !savedRadio.remember(target)
+                    if (!authenticated) setConnectionPanel(false)
                     authenticated = true
                     reconnecting = false
                     retry = 0
                 }
             }
-        }, { next ->
+        }, { next, nextRoute ->
             runOnUiThread {
                 if (link === active) {
                     state = next
+                    route = nextRoute
                     render()
                 }
             }
@@ -285,6 +310,7 @@ class MainActivity : ComponentActivity() {
     private fun reconnect(target: PairingCode) {
         link = null
         state = null
+        route = null
         held = false
         ptt.isPressed = false
         reconnecting = true
@@ -306,6 +332,7 @@ class MainActivity : ComponentActivity() {
         link?.close()
         link = null
         state = null
+        route = null
         held = false
         ptt.isPressed = false
         render()
@@ -354,11 +381,26 @@ class MainActivity : ComponentActivity() {
         key.isEnabled = !connected
         scan.isEnabled = !connected && !permissionPending
         connect.text = if (connected) "Desconectar" else "Conectar"
+        val currentRoute = route
+        val (linkText, linkTint) = when {
+            reconnecting -> "Reconectando" to amber
+            state == null -> if (connected) "Conectando al PC" to amber else "PC desconectado" to muted
+            currentRoute?.radioConnected == true -> "PC y emisora conectados" to green
+            currentRoute?.radioConnected == false -> "PC conectado\nEmisora desconectada" to amber
+            else -> "PC conectado\nEstado de emisora desconocido" to amber
+        }
+        linkIndicator.update(linkText, linkTint)
+        val (micText, micTint) = when (currentRoute?.androidMic) {
+            true -> "Android seleccionado" to green
+            false -> "Micrófono del PC seleccionado" to amber
+            null -> "Selección desconocida" to muted
+        }
+        micIndicator.update(micText, micTint)
         status.text = when (state) {
             RadioState.RX, RadioState.RX_ONLY, RadioState.RX_PC -> "RX"
             RadioState.STARTING, RadioState.STARTING_PC -> "SOLICITANDO TX"
             RadioState.TX, RadioState.TX_PC -> "TX"
-            RadioState.UNAVAILABLE -> "ESPERANDO EMISORA"
+            RadioState.UNAVAILABLE -> "PTT NO DISPONIBLE"
             null -> when {
                 reconnecting -> "RECONECTANDO"
                 connected -> "CONECTANDO"
@@ -377,12 +419,19 @@ class MainActivity : ComponentActivity() {
             RadioState.STARTING, RadioState.STARTING_PC -> "Esperando confirmación de la emisora"
             RadioState.TX -> "Micrófono activo"
             RadioState.TX_PC -> "Micrófono del PC activo"
-            RadioState.UNAVAILABLE -> "Comprueba la conexión y el audio en IC-RADIO."
+            RadioState.UNAVAILABLE -> when {
+                currentRoute?.radioConnected == false -> "Conecta la emisora desde IC-RADIO."
+                currentRoute?.androidMic == false -> androidMicHint
+                else -> "Comprueba la conexión y el audio en IC-RADIO."
+            }
             null -> when {
                 reconnecting -> "Se perdió el enlace. Reintentando por Wi-Fi."
                 connected -> ""
                 else -> "Conecta el móvil y el PC a la misma red."
             }
+        }
+        if (state == RadioState.RX_ONLY && currentRoute?.androidMic == false) {
+            detail.text = androidMicHint
         }
         if (saveFailed && state != null && state?.needsMic != true) {
             detail.text = "Conectado. Android no pudo guardar la clave."
@@ -393,6 +442,38 @@ class MainActivity : ComponentActivity() {
         ptt.isEnabled = held || state?.let { it.pttEnabled && (!it.pttNeedsMic || micAllowed()) } == true
         ptt.alpha = if (ptt.isEnabled) 1f else 0.55f
         ptt.background = panel(if (state?.transmitting == true) activePTT else idlePTT)
+    }
+
+    private fun setConnectionPanel(show: Boolean) {
+        connectionPanel.visibility = if (show) View.VISIBLE else View.GONE
+        connectionToggle.text = if (show) "Ocultar datos de conexión" else "Configurar conexión"
+    }
+
+    private inner class Indicator(title: String, icon: Int) {
+        private val image = ImageView(this@MainActivity).apply {
+            setImageResource(icon)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        private val value = text("", 14, muted, true).apply { gravity = Gravity.CENTER }
+        val card = LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            minimumHeight = dp(132)
+            setPadding(dp(8), dp(12), dp(8), dp(12))
+            background = GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = dp(14).toFloat()
+            }
+            addView(image, LinearLayout.LayoutParams(dp(42), dp(42)))
+            addView(text(title, 14, ink, true), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(4) })
+            addView(value, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+        }
+
+        fun update(label: String, tint: Int) {
+            if (value.text != label) value.text = label
+            value.setTextColor(tint)
+            image.setColorFilter(tint)
+        }
     }
 
     private fun field(hintText: String, kind: Int) = EditText(this).apply {
@@ -438,8 +519,10 @@ class MainActivity : ComponentActivity() {
         private val ink = Color.rgb(244, 249, 253)
         private val muted = Color.rgb(164, 182, 199)
         private val green = Color.rgb(103, 226, 168)
+        private val amber = Color.rgb(255, 202, 117)
         private val red = Color.rgb(255, 149, 141)
         private val idlePTT = Color.rgb(26, 82, 114)
         private val activePTT = Color.rgb(159, 46, 44)
+        private const val androidMicHint = "En el PC, selecciona Micrófono Android (red) en Audio → TX."
     }
 }

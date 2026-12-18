@@ -22,7 +22,13 @@ func (p *connectedRXAudio) Process(samples []float32) {
 		return
 	}
 	p.dsp.Process(samples)
-	if server := p.mobile.Load(); server != nil && p.toMobile.Load() {
+	if p.toMobile.Load() {
+		p.publishMobile(samples)
+	}
+}
+
+func (p *connectedRXAudio) publishMobile(samples []float32) {
+	if server := p.mobile.Load(); server != nil {
 		server.PublishRX(samples)
 	}
 }

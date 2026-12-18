@@ -237,59 +237,63 @@ func (p *testToneProcessor) resetSafety() {
 }
 
 type settings struct {
-	RFNoiseFloor    map[byte][2]rfNoiseProfile `json:"rf_noise_floor,omitempty"`
-	SWRHistory      map[byte]swrSavedSweep     `json:"swr_history,omitempty"`
-	SWROverlay      bool                       `json:"swr_overlay,omitempty"`
-	CIVAddress      string                     `json:"civ_address"`
-	RemoteMode      bool                       `json:"remote_mode"`
-	ConnectionMode  connectionMode             `json:"connection_mode,omitempty"`
-	IcomLANHost     string                     `json:"icom_lan_host,omitempty"`
-	IcomLANPort     string                     `json:"icom_lan_port,omitempty"`
-	IcomLANUser     string                     `json:"icom_lan_user,omitempty"`
-	IcomLANAddress  string                     `json:"icom_lan_civ,omitempty"`
-	RemoteHost      string                     `json:"remote_host"`
-	RemotePort      string                     `json:"remote_port"`
-	RemoteRXOutput  string                     `json:"remote_rx_output,omitempty"`
-	RemoteTXInput   string                     `json:"remote_tx_input,omitempty"`
-	RemoteMonitor   bool                       `json:"remote_monitor_enabled,omitempty"`
-	MobileEnabled   bool                       `json:"mobile_enabled,omitempty"`
-	MobileKey       string                     `json:"mobile_key,omitempty"`
-	MobileTXInput   bool                       `json:"mobile_tx_input,omitempty"`
-	MobileRXOutput  bool                       `json:"mobile_rx_output,omitempty"`
-	DisableCIV      bool                       `json:"disable_civ"`
-	Version         int                        `json:"version"`
-	Input           string                     `json:"input"`
-	Output          string                     `json:"output"`
-	COM             string                     `json:"com"`
-	PTTLine         ptt.Line                   `json:"ptt_line"`
-	Config          audio.Config               `json:"dsp"`
-	FiltersEnabled  bool                       `json:"filters_enabled"`
-	GainEnabled     bool                       `json:"gain_enabled"`
-	PTTMode         string                     `json:"ptt_mode"`
-	PTTKey          int32                      `json:"ptt_key"`
-	PTTCtrl         bool                       `json:"ptt_ctrl"`
-	PTTAlt          bool                       `json:"ptt_alt"`
-	PTTShift        bool                       `json:"ptt_shift"`
-	RXInput         string                     `json:"rx_input"`
-	RXOutput        string                     `json:"rx_output"`
-	RXFollowDefault bool                       `json:"rx_follow_default_output"`
-	RXConfig        audio.Config               `json:"rx_dsp"`
-	RXFilters       bool                       `json:"rx_filters_enabled"`
-	RXGain          bool                       `json:"rx_gain_enabled"`
-	RXEmphasis      bool                       `json:"rx_emphasis_enabled"`
-	RXEmphasisMode  string                     `json:"rx_emphasis_mode"`
-	RXEmphasisMix   float64                    `json:"rx_emphasis_amount"`
-	RXWDSP          wdsp.Config                `json:"rx_wdsp"`
-	TXActiveTab     int                        `json:"tx_active_tab"`
-	RXActiveTab     int                        `json:"rx_active_tab"`
-	MonitorEnabled  bool                       `json:"tx_monitor_enabled"`
-	AlwaysOnTop     bool                       `json:"always_on_top"`
-	USBDial         usbDialSettings            `json:"usb_dial"`
-	TestToneHz      float64                    `json:"test_tone_hz"`
-	TXFadeEnabled   bool                       `json:"tx_fade_enabled"`
-	TXFadeMS        float64                    `json:"tx_fade_ms"`
-	GlobalPresets   [3]globalPreset            `json:"global_presets"`
-	Signaling       signalingSettings          `json:"signaling"`
+	RFNoiseFloor     map[byte][2]rfNoiseProfile `json:"rf_noise_floor,omitempty"`
+	RFNoiseByBand    map[byte]rfNoiseProfile    `json:"rf_noise_floor_by_band,omitempty"`
+	SWRHistory       map[byte]swrSavedSweep     `json:"swr_history,omitempty"`
+	SWROverlay       bool                       `json:"swr_overlay,omitempty"`
+	CIVAddress       string                     `json:"civ_address"`
+	RemoteMode       bool                       `json:"remote_mode"`
+	ConnectionMode   connectionMode             `json:"connection_mode,omitempty"`
+	IcomLANHost      string                     `json:"icom_lan_host,omitempty"`
+	IcomLANPort      string                     `json:"icom_lan_port,omitempty"`
+	IcomLANUser      string                     `json:"icom_lan_user,omitempty"`
+	IcomLANSecret    []byte                     `json:"icom_lan_secret,omitempty"`
+	IcomLANAddress   string                     `json:"icom_lan_civ,omitempty"`
+	RemoteHost       string                     `json:"remote_host"`
+	RemotePort       string                     `json:"remote_port"`
+	RemoteRXOutput   string                     `json:"remote_rx_output,omitempty"`
+	RemoteTXInput    string                     `json:"remote_tx_input,omitempty"`
+	RemoteIPMobileTX bool                       `json:"remote_ip_mobile_tx,omitempty"`
+	RemoteIPMobileRX bool                       `json:"remote_ip_mobile_rx,omitempty"`
+	RemoteMonitor    bool                       `json:"remote_monitor_enabled,omitempty"`
+	MobileEnabled    bool                       `json:"mobile_enabled,omitempty"`
+	MobileKey        string                     `json:"mobile_key,omitempty"`
+	MobileTXInput    bool                       `json:"mobile_tx_input,omitempty"`
+	MobileRXOutput   bool                       `json:"mobile_rx_output,omitempty"`
+	DisableCIV       bool                       `json:"disable_civ"`
+	Version          int                        `json:"version"`
+	Input            string                     `json:"input"`
+	Output           string                     `json:"output"`
+	COM              string                     `json:"com"`
+	PTTLine          ptt.Line                   `json:"ptt_line"`
+	Config           audio.Config               `json:"dsp"`
+	FiltersEnabled   bool                       `json:"filters_enabled"`
+	GainEnabled      bool                       `json:"gain_enabled"`
+	PTTMode          string                     `json:"ptt_mode"`
+	PTTKey           int32                      `json:"ptt_key"`
+	PTTCtrl          bool                       `json:"ptt_ctrl"`
+	PTTAlt           bool                       `json:"ptt_alt"`
+	PTTShift         bool                       `json:"ptt_shift"`
+	RXInput          string                     `json:"rx_input"`
+	RXOutput         string                     `json:"rx_output"`
+	RXFollowDefault  bool                       `json:"rx_follow_default_output"`
+	RXConfig         audio.Config               `json:"rx_dsp"`
+	RXFilters        bool                       `json:"rx_filters_enabled"`
+	RXGain           bool                       `json:"rx_gain_enabled"`
+	RXEmphasis       bool                       `json:"rx_emphasis_enabled"`
+	RXEmphasisMode   string                     `json:"rx_emphasis_mode"`
+	RXEmphasisMix    float64                    `json:"rx_emphasis_amount"`
+	RXWDSP           wdsp.Config                `json:"rx_wdsp"`
+	TXActiveTab      int                        `json:"tx_active_tab"`
+	RXActiveTab      int                        `json:"rx_active_tab"`
+	MonitorEnabled   bool                       `json:"tx_monitor_enabled"`
+	AlwaysOnTop      bool                       `json:"always_on_top"`
+	USBDial          usbDialSettings            `json:"usb_dial"`
+	TestToneHz       float64                    `json:"test_tone_hz"`
+	TXFadeEnabled    bool                       `json:"tx_fade_enabled"`
+	TXFadeMS         float64                    `json:"tx_fade_ms"`
+	GlobalPresets    [3]globalPreset            `json:"global_presets"`
+	Signaling        signalingSettings          `json:"signaling"`
 }
 
 type globalPreset struct {
@@ -486,7 +490,13 @@ func main() {
 	if a.mobile.server != nil && !a.settings.isRemote() && a.mobileTXRouteConfigured() {
 		a.reconnectAudio()
 	}
-	if a.settings.connection() == connectionRemoteUSB {
+	if a.settings.connection() == connectionRemoteIP {
+		startupMessage := a.message
+		a.switchMode("rx")
+		a.stopRemoteAudio()
+		a.message = startupMessage
+	}
+	if a.settings.isRemote() {
 		a.refreshRemoteMonitor()
 	}
 	if !a.settings.isRemote() && a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
@@ -506,6 +516,9 @@ func main() {
 	defer a.save()
 
 	windowFlags := uint32(rl.FlagWindowResizable | rl.FlagVsyncHint | rl.FlagMsaa4xHint | rl.FlagWindowHighdpi)
+	if a.settings.USBDial.backgroundTuningEnabled() {
+		windowFlags |= rl.FlagWindowAlwaysRun
+	}
 	if a.settings.AlwaysOnTop {
 		windowFlags |= rl.FlagWindowTopmost
 	}
@@ -543,6 +556,7 @@ func main() {
 		a.updateMobile()
 		if !a.updateSoftware() {
 			a.update(mouse)
+			a.updateBackgroundUSBDial(time.Now(), rl.IsWindowFocused() && !rl.IsWindowMinimized())
 		}
 		a.usbDial.input.setVolumeBlock(a.radio.page == pageOperation && a.settings.USBDial.BlockVolume && !a.settings.USBDial.WinUSB && rl.IsWindowFocused())
 		rl.BeginDrawing()
@@ -761,9 +775,6 @@ func (a *app) toggleTX() {
 }
 
 func (a *app) setTX(enabled bool) bool {
-	if a.settings.connection() == connectionRemoteIP {
-		return false
-	}
 	if a.settings.isRemote() {
 		return a.setRemoteTX(enabled)
 	}
@@ -867,6 +878,7 @@ func (a *app) setLocalTX(enabled bool) bool {
 }
 
 func (a *app) update(mouse rl.Vector2) {
+	a.rememberRemoteIPPassword()
 	state, _ := a.radio.snapshot()
 	if a.radio.remote != nil {
 		if message := a.radio.remote.TakeCommandError(); message != "" {
@@ -952,9 +964,6 @@ func (a *app) update(mouse rl.Vector2) {
 	}
 	if a.radio.page == pageConfig {
 		a.updateRadioConfig(mouse)
-		return
-	}
-	if a.settings.connection() == connectionRemoteIP {
 		return
 	}
 	if clicked(mouse, audioProfileRect(0)) {
@@ -1102,9 +1111,6 @@ func initialDeviceScroll(selected, count int) int {
 }
 
 func (a *app) updateKeyboardPTT() {
-	if a.settings.connection() == connectionRemoteIP {
-		return
-	}
 	if a.mobile.owner != nil && !a.mobile.pcPTT {
 		return
 	}
@@ -1851,10 +1857,7 @@ func (a *app) draw(mouse rl.Vector2) {
 		}
 		return
 	}
-	if a.settings.connection() == connectionRemoteIP {
-		drawText("Audio disponible en Local y Remote-USB", 64, 112, 23, color.muted)
-		return
-	}
+	direct := a.settings.connection() == connectionRemoteIP
 	drawAudioProfileButton(audioProfileRect(0), "TX", a.mode == "tx", color.red)
 	drawAudioProfileButton(audioProfileRect(1), "RX", a.mode == "rx", color.green)
 	if a.settings.isRemote() {
@@ -1867,19 +1870,30 @@ func (a *app) draw(mouse rl.Vector2) {
 	} else {
 		a.drawLocalAudioSelectors(mouse)
 	}
-	a.drawSpectrum(30, 175, 1540, 190)
-	a.drawMeters(status)
+	inputActivity, outputActivity := a.audioActivity(status)
+	a.drawAudioRouteContext()
+	a.drawSpectrum(30, 192, 1540, 173)
+	a.drawMeters(inputActivity, outputActivity)
 	if a.mode == "tx" {
 		a.drawPersistentTXGain()
 	} else {
-		a.drawRXPanel(status)
+		a.drawRXPanel(status, inputActivity)
 	}
 	a.drawTabs(mouse)
 	a.drawDSPPanel()
 	statusMessage, statusColor := a.message, dspColor.muted
 	if a.settings.isRemote() {
-		if statusMessage == "" {
+		if a.mode == "rx" && (direct || statusMessage == "") {
 			statusMessage, _ = a.radio.rxAudio.status.Load().(string)
+		}
+		if direct && a.mode == "tx" {
+			ip := a.remoteIPState()
+			state, _ := a.radio.snapshot()
+			if detail := a.remoteIPModulationStatus(state, ip); detail != "" {
+				statusMessage = detail
+			} else if warning := ip.ModulationWarning(); warning != "" {
+				statusMessage, statusColor = warning, dspColor.amber
+			}
 		}
 	} else if warning := a.audioRouteWarning(); warning != "" {
 		statusMessage, statusColor = warning, dspColor.amber
@@ -1901,9 +1915,9 @@ func (a *app) draw(mouse rl.Vector2) {
 }
 
 func (a *app) drawLocalAudioSelectors(mouse rl.Vector2) {
-	inputLabel, outputLabel := "ENTRADA", "SALIDA A RADIO"
+	inputLabel, outputLabel := "MICRÓFONO TX", "SALIDA A RADIO"
 	if a.mode == "rx" {
-		inputLabel, outputLabel = "DESDE RADIO", "ALTAVOCES"
+		inputLabel, outputLabel = "DESDE RADIO", "ALTAVOCES RX"
 	}
 	inputValue, outputValue := deviceName(a.inputs, a.inIndex), deviceName(a.outputs, a.outIndex)
 	if a.mode == "tx" && a.settings.MobileTXInput {
@@ -1914,8 +1928,49 @@ func (a *app) drawLocalAudioSelectors(mouse rl.Vector2) {
 	} else if a.mode == "rx" && a.settings.RXFollowDefault {
 		outputValue = "WINDOWS → " + outputValue
 	}
-	drawSelector(audioDeviceRect(0), inputLabel, inputValue, mouse)
-	drawSelector(audioDeviceRect(1), outputLabel, outputValue, mouse)
+	inputAvailable := a.inIndex >= 0 && a.inIndex < len(a.inputs)
+	outputAvailable := a.outIndex >= 0 && a.outIndex < len(a.outputs)
+	if a.mode == "tx" && a.settings.MobileTXInput {
+		inputAvailable = a.mobilePeer() != nil
+	}
+	if a.mode == "rx" && a.settings.MobileRXOutput {
+		outputAvailable = a.mobilePeer() != nil
+	}
+	drawSelector(audioDeviceRect(0), inputLabel, inputValue, inputAvailable, mouse)
+	drawSelector(audioDeviceRect(1), outputLabel, outputValue, outputAvailable, mouse)
+}
+
+func (a *app) drawAudioRouteContext() {
+	label := "RADIO · IC-7300MK2 POR ETHERNET"
+	if state := a.remoteIPState(); state.USBBridge {
+		label = "RADIO · IC-7300 USB A TRAVÉS DEL SERVIDOR"
+		if state.OpusAudio {
+			label += " · OPUS"
+		} else {
+			label += " · PCM"
+		}
+	}
+	switch a.settings.connection() {
+	case connectionRemoteUSB:
+		label = "RADIO · SERVIDOR IC-RADIO"
+	case connectionLocal:
+		if a.mode == "rx" {
+			mic := deviceName(a.txView.inputs, a.txView.inIndex)
+			if a.settings.MobileTXInput {
+				mic = a.mobileAudioLabel(androidMicrophone)
+			}
+			label = "MICRÓFONO TX  ·  " + mic
+		} else {
+			speakers := deviceName(a.rxView.outputs, a.rxView.outIndex)
+			if a.settings.MobileRXOutput {
+				speakers = a.mobileAudioLabel(androidSpeaker)
+			} else if a.settings.RXFollowDefault {
+				speakers = "WINDOWS → " + speakers
+			}
+			label = "ALTAVOCES RX  ·  " + speakers
+		}
+	}
+	drawText(ellipsis(label, 115), 220, 163, 16, color.muted)
 }
 
 func (a *app) drawDeviceMenu(mouse rl.Vector2) {
@@ -1956,31 +2011,36 @@ func drawEngravedPanel(r rl.Rectangle) {
 	rl.DrawRectangleRoundedLines(r, .12, 8, rl.NewColor(103, 108, 109, 185))
 }
 
-func (a *app) drawRXPanel(status audioio.Status) {
+func (a *app) drawRXPanel(status audioio.Status, input audioActivity) {
 	r := rl.NewRectangle(530, 385, 540, 185)
 	rl.DrawRectangleRounded(r, .25, 16, rl.NewColor(11, 24, 14, 255))
 	stateColor := color.signal
-	if a.radioState == stateError {
-		stateColor = color.red
+	if !input.live {
+		stateColor = color.muted
 	}
 	for i := 0; i < 3; i++ {
 		rl.DrawRectangleRoundedLines(rl.NewRectangle(r.X-float32(i), r.Y-float32(i), r.Width+2*float32(i), r.Height+2*float32(i)), .25, 16, rl.NewColor(stateColor.R, stateColor.G, stateColor.B, uint8(220-i*55)))
 	}
 	drawMilitaryCentered("RX", r, 68, color.text, -27)
-	drawCentered(a.radioStateLabel(), r, 23, stateColor, 31)
-	drawCentered(fmt.Sprintf("48 kHz · %.0f %% CPU", status.CPULoad), r, 16, color.muted, 70)
+	drawCentered(input.label, r, 23, stateColor, 31)
+	if status.Running {
+		drawCentered(fmt.Sprintf("%g kHz · %.0f %% CPU", float64(status.SampleRate)/1000, status.CPULoad), r, 16, color.muted, 70)
+	}
 }
 
-func drawSelector(r rl.Rectangle, label, value string, mouse rl.Vector2) {
-	const labelWidth = 167
-	drawText(label, int32(r.X+10), int32(r.Y+21), 17, color.text)
-	field := rl.NewRectangle(r.X+labelWidth, r.Y+5, r.Width-labelWidth, 54)
+func drawSelector(r rl.Rectangle, label, value string, available bool, mouse rl.Vector2) {
+	field := rl.NewRectangle(r.X, r.Y+3, r.Width, 58)
 	drawDarkDisplay(field)
 	if rl.CheckCollisionPointRec(mouse, r) {
 		rl.DrawRectangleRoundedLines(field, .18, 8, color.signal)
 	}
-	drawCenteredFitted(ellipsis(value, 42), rl.NewRectangle(field.X+10, field.Y, field.Width-44, field.Height), 21, color.text)
-	drawText("▼", int32(field.X+field.Width-27), int32(field.Y+17), 17, color.text)
+	drawText(label, int32(field.X+16), int32(field.Y+7), 15, color.muted)
+	shade := color.text
+	if !available {
+		shade = color.amber
+	}
+	drawCenteredFitted(ellipsis(value, 68), rl.NewRectangle(field.X+8, field.Y+23, field.Width-45, 33), 22, shade)
+	drawText("▼", int32(field.X+field.Width-27), int32(field.Y+27), 17, shade)
 }
 
 func (a *app) drawSpectrum(x, y, w, h float32) {
@@ -2168,9 +2228,9 @@ func (a *app) drawEmphasisCurve(graph rl.Rectangle) {
 	drawText(label, int32(graph.X+graph.Width-230), int32(graph.Y+8), 14, curveColor)
 }
 
-func (a *app) drawMeters(status audioio.Status) {
-	drawMeter(30, 385, 440, 185, "INPUT", status.InputRMSDBFS)
-	drawMeter(1130, 385, 440, 185, "OUTPUT", status.OutputRMSDBFS)
+func (a *app) drawMeters(input, output audioActivity) {
+	drawMeter(30, 385, 440, 185, "ENTRADA", input)
+	drawMeter(1130, 385, 440, 185, "SALIDA", output)
 	if a.mode == "tx" {
 		drawButton(safetyResetRectangle(), "RESET SAFE", a.txSignal != nil && a.txSignal.safetyActive.Load())
 		drawMonitorButton(rl.NewRectangle(1460, 403, 82, 40), a.monitorEnabled())
@@ -2196,17 +2256,18 @@ func drawMonitorButton(r rl.Rectangle, enabled bool) {
 	drawCentered("MON", r, 18, color.text, 0)
 }
 
-func drawMeter(x, y, w, h float32, label string, db float32) {
+func drawMeter(x, y, w, h float32, label string, activity audioActivity) {
 	r := rl.NewRectangle(x, y, w, h)
 	drawInsetPanel(r, .09)
 	drawText(label, int32(x+25), int32(y+22), 28, color.text)
+	drawAudioActivity(rl.NewRectangle(x+25, y+59, w-50, 25), activity)
 	bar := rl.NewRectangle(x+25, y+88, w-50, 46)
 	rl.DrawRectangleRounded(bar, .15, 6, rl.NewColor(11, 11, 14, 255))
-	norm := float32(math.Max(0, math.Min(1, float64((db+60)/60))))
+	norm := float32(math.Max(0, math.Min(1, float64((activity.level+60)/60))))
 	for i := 0; i < 30; i++ {
 		xx := bar.X + 7 + float32(i)*(bar.Width-14)/30
 		c := meterGradient(float32(i) / 29)
-		if float32(i)/30 > norm {
+		if float32(i)/30 >= norm {
 			c = rl.NewColor(48, 48, 53, 255)
 		}
 		rl.DrawRectangle(int32(xx), int32(bar.Y+8), int32((bar.Width-20)/32), int32(bar.Height-16), c)
@@ -2265,7 +2326,7 @@ func (a *app) radioStateLabel() string {
 	}
 }
 
-func (a *app) drawPTTSettings(mouse rl.Vector2) {
+func (a *app) drawPTTSettings() {
 	drawConfigCard(configContentRect)
 	drawText("Ajustes PTT", 64, 413, 31, configText)
 	drawConfigCard(rl.NewRectangle(64, 471, 650, 337))
@@ -2280,34 +2341,19 @@ func (a *app) drawPTTSettings(mouse rl.Vector2) {
 		!slices.Contains(a.settings.USBDial.Keys[:], int32(rl.KeySpace)), false)
 	drawText("Escape vuelve a RX de inmediato.", 88, 716, 17, configMuted)
 	drawText("Modo de pulsación", 787, 491, 22, configText)
-	drawModeCard(pttHoldRect, "MANTENER", "TX mientras mantienes pulsado el atajo", a.settings.PTTMode == "hold", mouse)
-	drawModeCard(pttLockRect, "ENCLAVAR", "Una pulsación activa TX y otra vuelve a RX", a.settings.PTTMode == "lock", mouse)
+	drawModeCard(pttHoldRect, "MANTENER", "TX mientras mantienes pulsado el atajo", a.settings.PTTMode == "hold")
+	drawModeCard(pttLockRect, "ENCLAVAR", "Una pulsación activa TX y otra vuelve a RX", a.settings.PTTMode == "lock")
 	drawWrappedText("En modo Mantener, al perder el foco la radio vuelve a RX.", 787, 769, 700, 16, 21, configMuted)
 }
 
-func drawModeCard(r rl.Rectangle, title, description string, selected bool, mouse rl.Vector2) {
-	fill := color.panel2
+func drawModeCard(r rl.Rectangle, title, description string, selected bool) {
+	r, ink := drawConfigControl(r, selected, true, false)
+	rl.DrawCircleLines(int32(r.X+28), int32(r.Y+31), 8, ink)
 	if selected {
-		fill = rl.NewColor(21, 64, 76, 255)
+		rl.DrawCircle(int32(r.X+28), int32(r.Y+31), 4, ink)
 	}
-	if rl.CheckCollisionPointRec(mouse, r) {
-		fill = mix(fill, configAccent, .20)
-		if rl.IsMouseButtonDown(rl.MouseLeftButton) {
-			r.Y += 2
-		}
-	}
-	rl.DrawRectangleRounded(r, .12, 8, fill)
-	border := configEdge
-	if selected {
-		border = configAccent
-	}
-	rl.DrawRectangleRoundedLines(r, .12, 8, border)
-	rl.DrawCircle(int32(r.X+28), int32(r.Y+31), 8, border)
-	if selected {
-		rl.DrawCircle(int32(r.X+28), int32(r.Y+31), 4, configAccent)
-	}
-	drawText(title, int32(r.X+48), int32(r.Y+17), 21, color.text)
-	drawWrappedText(description, int32(r.X+20), int32(r.Y+59), int32(r.Width-40), 15, 22, color.muted)
+	drawText(title, int32(r.X+48), int32(r.Y+17), 21, ink)
+	drawWrappedText(description, int32(r.X+20), int32(r.Y+59), int32(r.Width-40), 15, 22, ink)
 }
 
 func drawWrappedText(text string, x, y, maxWidth, size, lineHeight int32, c rl.Color) {
@@ -3253,7 +3299,11 @@ func (a *app) load() {
 		return
 	}
 	if json.Unmarshal(data, &a.settings) == nil {
-		a.settings.ConnectionMode = a.settings.connection()
+		if a.settings.migrateConnectionMode() {
+			a.radio.page = pageConfig
+			a.message = "REMOTE-USB antiguo · Revisa los datos del servidor en Remote-IP."
+		}
+		a.loadRemoteIPPassword()
 		a.config = a.settings.Config
 		if a.settings.Version < 2 {
 			a.settings.FiltersEnabled, a.settings.GainEnabled = true, true

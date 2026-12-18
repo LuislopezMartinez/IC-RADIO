@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/icomlan"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/ptt"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/remote"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/swr"
 )
 
 func main() {
@@ -32,7 +34,9 @@ func run() error {
 	savedCOM := cfg.COM
 	flag.StringVar(&cfg.COM, "com", cfg.COM, "Puerto USB CI-V de la emisora")
 	flag.StringVar(&cfg.CIV, "civ", cfg.CIV, "Dirección CI-V hexadecimal, sin el sufijo h")
-	flag.StringVar(&cfg.Port, "puerto", cfg.Port, "TCP port for local network connections")
+	flag.StringVar(&cfg.Port, "puerto", cfg.Port, "Puerto de control Icom UDP (TCP con -legacy-http)")
+	legacy := flag.Bool("legacy-http", false, "Usar el protocolo Remote-USB anterior por HTTP")
+	username := flag.String("usuario", "ic-radio", "Usuario para Remote-IP")
 	rxName := flag.String("rx-audio", "", "Nombre exacto de la entrada USB de audio de la emisora (detección automática por defecto)")
 	txName := flag.String("tx-audio", "", "Nombre exacto de la salida USB de audio de la emisora (detección automática por defecto)")
 	pttLine := flag.String("ptt-line", "RTS", "Línea USB SEND de la emisora (RTS o DTR)")
@@ -56,7 +60,7 @@ func run() error {
 	}
 	if interactive || passwordCheck(cfg.Password) == nil {
 		var err error
-		cfg.Password, err = promptPassword(input, os.Stdout, cfg.Password)
+		cfg.Password, err = promptPassword(input, os.Stdout, cfg.Password, !*legacy)
 		if err != nil {
 			return err
 		}
@@ -68,10 +72,13 @@ func run() error {
 		return errors.New("la dirección CI-V debe estar entre 01 y DF")
 	}
 	if !validPort(cfg.Port) {
-		return errors.New("el puerto TCP debe estar entre 1 y 65535")
+		return errors.New("el puerto debe estar entre 1 y 65535")
 	}
 	civAddress, _ := strconv.ParseUint(cfg.CIV, 16, 8)
 	portNumber, _ := strconv.ParseUint(cfg.Port, 10, 16)
+	if !*legacy && (portNumber > 65533 || !icomlan.ValidCredential(*username)) {
+		return errors.New("Remote-IP necesita un puerto de control hasta 65533 y un usuario ASCII de 1 a 16 caracteres")
+	}
 	cfg.CIV, cfg.Port = fmt.Sprintf("%02X", civAddress), strconv.FormatUint(portNumber, 10)
 	if !strings.EqualFold(cfg.COM, savedCOM) {
 		cfg.RXAudioID, cfg.TXAudioID = "", ""
@@ -84,7 +91,7 @@ func run() error {
 	}
 	reconnecting := false
 	for {
-		err := serveRadio(ctx, &cfg, byte(civAddress), line, *rxName, *txName, selectionInput, interactive)
+		err := serveRadio(ctx, &cfg, byte(civAddress), line, *rxName, *txName, selectionInput, interactive, *legacy, *username)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -110,14 +117,7 @@ var (
 )
 
 func serveRadio(parent context.Context, cfg *configuration, civAddress byte, line ptt.Line,
-	rxName, txName string, selectionInput *bufio.Scanner, interactive bool) error {
-	endpoint := net.JoinHostPort("", cfg.Port)
-	listener, err := net.Listen("tcp4", endpoint)
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
-
+	rxName, txName string, selectionInput *bufio.Scanner, interactive, legacy bool, username string) error {
 	var controller ptt.Controller
 	if err := controller.Connect(cfg.COM, line); err != nil {
 		return fmt.Errorf("%w: %v", errOpenRadio, err)
@@ -185,10 +185,41 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 		audioDevices.TXOutput = txDevice
 	}
 	var lastActivity atomic.Int64
+	onActivity := func() { lastActivity.Store(time.Now().UnixMilli()) }
+	var listener net.Listener
+	var bridge *icomlan.Server
+	if legacy {
+		listener, err = net.Listen("tcp4", net.JoinHostPort("", cfg.Port))
+		if err != nil {
+			return err
+		}
+		defer listener.Close()
+	} else {
+		var rx <-chan []byte
+		if audioErr == nil {
+			var unsubscribe func()
+			rx, unsubscribe = audio.Subscribe()
+			defer unsubscribe()
+		}
+		var bridgeTX *icomlan.BridgeTX
+		var bridgeSweep func(context.Context, swr.Request, func(swr.Report)) error
+		if tx != nil {
+			bridgeTX = &icomlan.BridgeTX{Ready: tx.Ready, Keyed: tx.Keyed, Key: tx.Key,
+				Start: tx.StartPlayback, Stop: tx.StopPlayback, Write: tx.Write, ReleaseFailed: tx.ReleaseFailed}
+			bridgeSweep = func(ctx context.Context, request swr.Request, report func(swr.Report)) error {
+				return tx.RunSweep(ctx, radio, &controller, request, report)
+			}
+		}
+		port, _ := strconv.ParseUint(cfg.Port, 10, 16)
+		bridge, err = icomlan.Listen(icomlan.ServerConfig{Port: uint16(port), Username: username,
+			Authenticate: passwordCheck(cfg.Password), Radio: radio, RX: rx, TX: bridgeTX, Activity: onActivity, Sweep: bridgeSweep})
+		if err != nil {
+			return err
+		}
+		defer bridge.Close()
+	}
 	server := &http.Server{
-		Handler: remote.Handler(radio, passwordCheck(cfg.Password), func() {
-			lastActivity.Store(time.Now().UnixMilli())
-		}, audioHandler, tx, sweepHandler, audioDevices), ReadHeaderTimeout: 2 * time.Second,
+		Handler: remote.Handler(radio, passwordCheck(cfg.Password), onActivity, audioHandler, tx, sweepHandler, audioDevices), ReadHeaderTimeout: 2 * time.Second,
 		ReadTimeout: 2 * time.Second, WriteTimeout: 2 * time.Second, IdleTimeout: 5 * time.Second,
 	}
 	ctx, cancel := context.WithCancel(parent)
@@ -196,6 +227,10 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 	useColor, restoreColor := consoleColor()
 	defer restoreColor()
 	showConnection(*cfg, useColor)
+	if !legacy {
+		port, _ := strconv.Atoi(cfg.Port)
+		fmt.Printf("Remote-IP · usuario %s · dirección CI-V B6h · UDP %d/%d/%d\n", username, port, port+1, port+2)
+	}
 	if audioErr != nil {
 		fmt.Printf("Audio de recepción no disponible — %v\n", audioErr)
 	} else {
@@ -207,8 +242,12 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 		fmt.Printf("Audio de transmisión — %s · PTT %s\n", txDevice, line)
 	}
 	if interactive {
-		fmt.Println("En IC-RADIO, abre CFG y selecciona Modo Remoto.")
-		fmt.Println("Introduce la dirección, el puerto y la contraseña. Luego pulsa el botón de encendido.")
+		mode := "Remote-IP"
+		if legacy {
+			mode = "Remote-USB"
+		}
+		fmt.Printf("En IC-RADIO, abre CFG y selecciona %s.\n", mode)
+		fmt.Println("Introduce los datos mostrados y conecta desde la cabecera.")
 		fmt.Println("Deja esta ventana abierta. Para detener el servidor, pulsa Ctrl+C aquí.")
 	}
 	fmt.Println("\nEstado del cliente — esperando conexión.")
@@ -246,19 +285,24 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 		select {
 		case <-ctx.Done():
 		case <-radio.Done():
-			if pttFault.Load() {
+			if legacy && pttFault.Load() {
 				// Keep HTTP alive so the client can receive the release error.
 				<-ctx.Done()
 			}
 		}
+		cancel()
 		_ = server.Close()
 	}()
-	err = server.Serve(listener)
+	if legacy {
+		err = server.Serve(listener)
+	} else {
+		err = bridge.Serve(ctx)
+	}
 	cancel()
 	<-stopped
 	<-saved
 	<-watching
-	if !errors.Is(err, http.ErrServerClosed) {
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	if parent.Err() == nil && radio.Snapshot().Error != "" {

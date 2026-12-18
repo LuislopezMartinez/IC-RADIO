@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/audioopus"
 	"net"
 	"net/netip"
 	"strconv"
@@ -45,8 +46,14 @@ func encodeCredential(value string) [16]byte {
 
 type controlSession struct {
 	*udpLink
-	seq   uint16
-	token [6]byte // request ID followed by the four-byte token, copied from the radio
+	seq         uint16
+	token       [6]byte // request ID followed by the four-byte token, copied from the radio
+	usbBridge   bool
+	audioRate   uint32
+	peerOpus    bool
+	opus        *audioopus.Codec
+	bridgeSWR   bool
+	bridgePower bool
 }
 
 func (s *controlSession) request(size int, action byte) []byte {
@@ -123,6 +130,10 @@ func (s *controlSession) negotiate(ctx context.Context, cfg Config, serial, audi
 				}
 			case 0x90:
 				copy(guid[:], p[32:48])
+				s.usbBridge = string(bytes.TrimRight(p[64:96], "\x00")) == bridgeName
+				s.bridgeSWR = s.usbBridge && p[96] == 1
+				s.bridgePower = s.usbBridge && p[97] == 1
+				s.peerOpus = s.usbBridge && p[98] == 1
 			case 0xa8:
 				copy(fallbackGUID[:], p[66:82])
 			case 0x50:
@@ -130,6 +141,13 @@ func (s *controlSession) negotiate(ctx context.Context, cfg Config, serial, audi
 					code, port := little.Uint32(p[48:52]), big.Uint16(p[66:68])
 					if code != 0 || p[64] != 0 || port == 0 {
 						return 0, fmt.Errorf("la emisora rechazó el canal CI-V (%08X)", code)
+					}
+					if audioPort := big.Uint16(p[70:72]); audioPort != 0 {
+						audio.peer = netip.AddrPortFrom(s.peer.Addr(), audioPort)
+					}
+					if s.opus != nil && p[68] != 1 {
+						s.opus.Close()
+						s.opus = nil
 					}
 					return port, nil
 				}
@@ -140,11 +158,20 @@ func (s *controlSession) negotiate(ctx context.Context, cfg Config, serial, audi
 			copy(p[32:48], guid[:])
 			copy(p[64:96], "IC-7300MK2")
 			copy(p[96:112], user[:])
-			// Advertise standard stream parameters for Icom firmware. This
-			// phase does not start an audio stream or send audio datagrams.
+			// Request mono PCM16 in both directions. PTT is controlled over CI-V.
 			p[112], p[113], p[114], p[115] = 1, 1, 4, 4
-			big.PutUint32(p[116:], 48000)
-			big.PutUint32(p[120:], 48000)
+			s.audioRate = mk2Rate
+			if s.usbBridge {
+				s.audioRate = dspRate
+			}
+			if s.peerOpus {
+				if codec, err := audioopus.New(); err == nil {
+					s.opus = codec
+					p[137] = 1
+				}
+			}
+			big.PutUint32(p[116:], s.audioRate)
+			big.PutUint32(p[120:], s.audioRate)
 			big.PutUint32(p[124:], serial.localPort())
 			big.PutUint32(p[128:], audio.localPort())
 			big.PutUint32(p[132:], 150)

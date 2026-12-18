@@ -7,6 +7,36 @@ import (
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
 )
 
+func TestNetworkRFEnvelopeSmoothsByElapsedTimeAndResetsOnSpanChange(t *testing.T) {
+	now := time.Now()
+	sweep := civ.Sweep{Low: 14000000, High: 14200000, At: now}
+	var fast, slow rfEnvelope
+	var peaks [civ.Samples]byte
+	fast.updateNetwork(sweep, peaks, now)
+	slow.updateNetwork(sweep, peaks, now)
+	sweep.Levels[0] = 100
+	for step := 1; step <= 13; step++ {
+		fast.updateNetwork(sweep, peaks, now.Add(time.Duration(step)*10*time.Millisecond))
+	}
+	slow.updateNetwork(sweep, peaks, now.Add(130*time.Millisecond))
+	if diff := fast.levels[0] - slow.levels[0]; diff < -.001 || diff > .001 {
+		t.Fatalf("frame-rate dependent rise: %f vs %f", fast.levels[0], slow.levels[0])
+	}
+	if level := fast.levels[0]; level < 63 || level > 64 {
+		t.Fatalf("unexpected attack after 130 ms: %f", level)
+	}
+	sweep.Levels[0] = 0
+	fast.updateNetwork(sweep, peaks, now.Add(580*time.Millisecond))
+	if level := fast.levels[0]; level < 23 || level > 24 {
+		t.Fatalf("unexpected release after 450 ms: %f", level)
+	}
+	sweep.High += 10000
+	fast.updateNetwork(sweep, peaks, now.Add(590*time.Millisecond))
+	if fast.levels[0] != 0 {
+		t.Fatalf("old trace remained after span change: %f", fast.levels[0])
+	}
+}
+
 func TestRFEnvelopeInterpolatesSweepsWithImmediatePeak(t *testing.T) {
 	var envelope rfEnvelope
 	now := time.Now()

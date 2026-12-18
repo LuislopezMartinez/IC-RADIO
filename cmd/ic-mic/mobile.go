@@ -77,6 +77,9 @@ func (a *app) stopMobile() {
 	if m.owner != nil {
 		a.stopMobileTX(true)
 	}
+	if a.radio.txAudio.android != nil {
+		a.releaseRemoteTX()
+	}
 	a.localRXAudio.mobile.Store(nil)
 	m.server.Close()
 	m.server, m.peer, m.pressed = nil, nil, false
@@ -102,11 +105,11 @@ func (a *app) refreshMobileAddresses() {
 }
 
 var (
-	mobileToggle  = configControl(64, 482)
-	mobileRetry   = configControl(287, 482)
-	mobileCopy    = configControl(316, 744)
-	mobileShowKey = configControl(89, 744)
-	mobileNextIP  = configControl(615, 591)
+	mobileToggle  = configControl(64, 493)
+	mobileRetry   = configControl(291, 493)
+	mobileCopy    = configControl(322, 755)
+	mobileShowKey = configControl(89, 755)
+	mobileNextIP  = configControl(615, 603)
 )
 
 func (a *app) updateMobileConfig(mouse rl.Vector2) {
@@ -166,9 +169,9 @@ func (a *app) drawMobileConfig() {
 	if a.settings.MobileEnabled {
 		label = "DESHABILITAR"
 	}
-	drawConfigButton(mobileToggle, label, false, true, !a.settings.MobileEnabled)
+	drawConfigButton(mobileToggle, label, a.settings.MobileEnabled, true, !a.settings.MobileEnabled)
 	if !a.settings.MobileEnabled {
-		drawConfigStatus(287, 492, "SERVICIO DESACTIVADO", configMuted)
+		drawConfigStatus(291, 504, "SERVICIO DESACTIVADO", configMuted)
 		return
 	}
 	if m.server == nil {
@@ -178,29 +181,34 @@ func (a *app) drawMobileConfig() {
 	}
 	status := "ESPERANDO TELÉFONO"
 	tint := color.amber
-	if a.mobilePeer() != nil {
+	if peer := a.mobilePeer(); peer != nil {
 		status = "TELÉFONO CONECTADO"
+		if peer.UsesOpus() {
+			status += " · OPUS"
+		} else {
+			status += " · PCM"
+		}
 		tint = configAccent
 	}
-	drawConfigStatus(287, 492, status, tint)
-	drawConfigCard(rl.NewRectangle(64, 550, 783, 264))
-	drawText("Datos de conexión", 89, 567, 22, configText)
+	drawConfigStatus(291, 504, status, tint)
+	drawConfigCard(rl.NewRectangle(64, 561, 783, 261))
+	drawText("Datos de conexión", 89, 578, 22, configText)
 	address := "Sin IPv4 local detectada"
 	if len(m.addresses) > 0 {
 		address = m.addresses[m.addressIndex]
 	}
-	drawText("IP DEL PC", 89, 607, 16, configMuted)
-	drawText(address, 203, 603, 22, configText)
-	drawText("PUERTO", 89, 650, 16, configMuted)
-	drawText(mobilePort, 203, 646, 22, configText)
-	drawText("CLAVE", 89, 693, 16, configMuted)
+	drawText("IP DEL PC", 89, 619, 16, configMuted)
+	drawText(address, 203, 615, 22, configText)
+	drawText("PUERTO", 89, 662, 16, configMuted)
+	drawText(mobilePort, 203, 658, 22, configText)
+	drawText("CLAVE", 89, 705, 16, configMuted)
 	key := "********"
 	reveal := "MOSTRAR CLAVE"
 	if m.showKey {
 		key = ellipsis(a.settings.MobileKey, 43)
 		reveal = "OCULTAR CLAVE"
 	}
-	drawText(key, 203, 689, 22, configText)
+	drawText(key, 203, 701, 22, configText)
 	ipAction := "SIGUIENTE IP"
 	if len(m.addresses) > 1 {
 		ipAction = fmt.Sprintf("SIGUIENTE IP  %d/%d", m.addressIndex+1, len(m.addresses))
@@ -213,11 +221,11 @@ func (a *app) drawMobileConfig() {
 		copyLabel = "CLAVE COPIADA"
 	}
 	drawConfigButton(mobileCopy, copyLabel, copied, true, false)
-	drawConfigCard(rl.NewRectangle(900, 420, 635, 423))
-	drawText("Vincular por QR", 930, 445, 25, configText)
-	drawText("Pulsa Escanear QR en IC-RADIO Android.", 930, 480, 17, configMuted)
+	drawConfigCard(rl.NewRectangle(900, 437, 635, 413))
+	drawText("Vincular por QR", 930, 462, 25, configText)
+	drawText("Pulsa Escanear QR en IC-RADIO Android.", 930, 497, 17, configMuted)
 	if bitmap := m.pairingQR; bitmap != nil {
-		const y = 519
+		const y = 532
 		module := int32(295 / len(bitmap))
 		side := module * int32(len(bitmap))
 		x := int32(1218) - side/2
@@ -232,7 +240,9 @@ func (a *app) drawMobileConfig() {
 	} else {
 		drawText("Hace falta una IPv4 local para mostrar el QR.", 930, 545, 18, configMuted)
 	}
-	if a.settings.isRemote() {
+	if a.settings.connection() == connectionRemoteIP {
+		drawText("Selecciona Micrófono Android (red) en Audio → TX.", 64, 836, 17, configMuted)
+	} else if a.settings.isRemote() {
 		drawText("Selecciona Modo local para usar el audio y el PTT del móvil.", 64, 836, 17, color.amber)
 	}
 }
@@ -246,7 +256,14 @@ func (a *app) updateMobile() {
 	if p != m.peer {
 		m.peer, m.pressed = p, false
 	}
+	if a.settings.connection() == connectionRemoteIP {
+		a.updateRemoteIPAndroid(p)
+		return
+	}
 	state, online := a.radio.snapshot()
+	local := a.settings.connection() == connectionLocal
+	radioConnected := online && !state.PowerPending && !state.PoweredOff && (!local || a.ptt.Connected())
+	m.server.SetRoute(radioConnected, local && a.settings.MobileTXInput)
 	available := a.mobileRadioReady(state, online)
 	if m.owner != nil {
 		if m.keyed && state.TX && state.TXAt.After(m.started) {

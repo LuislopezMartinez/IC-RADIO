@@ -50,3 +50,17 @@ func TestInitialVFOWaitsForNewConfirmationAndFrequency(t *testing.T) {
 		t.Fatal("did not accept confirmed VFO A and frequency")
 	}
 }
+
+func TestRemoteIPInitialVFOKeepsConfirmedB(t *testing.T) {
+	now := time.Now()
+	radio := &initialVFORadio{state: civ.State{
+		LastReply: now, TXKnown: true, VFOKnown: true, VFO: 1, VFOAt: now, FrequencyAt: now,
+	}}
+	a := &app{settings: settings{ConnectionMode: connectionRemoteIP}}
+	a.radio.session = radio
+	a.radio.requestInitialVFO()
+	a.applyInitialVFO()
+	if a.radio.initialVFOPending || len(radio.vfos) != 0 {
+		t.Fatal("Remote-IP replaced an already confirmed VFO B")
+	}
+}

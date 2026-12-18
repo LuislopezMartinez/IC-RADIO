@@ -8,7 +8,8 @@ import (
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
-const rfNoiseMinDB, rfNoiseDefaultDB, rfNoiseMaxDB = -80, -70, -50
+const rfNoiseMinDB, rfNoiseDefaultDB, rfNoiseMaxDB = -80, -70, -1
+const rfNoiseUnknownVFO = 2
 
 type rfNoiseThreshold struct {
 	enabled, dragging bool
@@ -25,20 +26,26 @@ type rfNoiseKey struct {
 	band, vfo byte
 }
 
-func noiseKey(state civ.State, online bool) rfNoiseKey {
-	if !online || !state.VFOKnown || state.VFO > 1 || state.FrequencyAt.IsZero() ||
-		state.FrequencyAt.Before(state.VFOAt) {
+func noiseKey(state civ.State, online, allowUnknownVFO bool) rfNoiseKey {
+	if !online || state.FrequencyAt.IsZero() || state.FrequencyAt.Before(state.VFOAt) {
 		return rfNoiseKey{}
 	}
+	vfo := state.VFO
+	if !state.VFOKnown || vfo > 1 {
+		if !allowUnknownVFO {
+			return rfNoiseKey{}
+		}
+		vfo = rfNoiseUnknownVFO
+	}
 	if band := bandAtFrequency(state.Frequency); band >= 0 {
-		return rfNoiseKey{radioBands[band].code, state.VFO}
+		return rfNoiseKey{radioBands[band].code, vfo}
 	}
 	return rfNoiseKey{}
 }
 
 func (a *app) updateNoiseProfile(state civ.State, online bool) {
 	r := &a.radio
-	key := noiseKey(state, online && !r.initialVFOPending)
+	key := noiseKey(state, online && !r.initialVFOPending, a.settings.connection() == connectionRemoteIP)
 	if key == r.noiseKey {
 		return
 	}
@@ -47,8 +54,20 @@ func (a *app) updateNoiseProfile(state civ.State, online bool) {
 	}
 	r.noiseKey = key
 	r.noiseThreshold = rfNoiseThreshold{}
-	profile := a.settings.RFNoiseFloor[key.band][key.vfo]
-	if profile.ThresholdDB >= rfNoiseMinDB && profile.ThresholdDB <= rfNoiseMaxDB && key.band != 0 {
+	if key.band == 0 {
+		return
+	}
+	var profile rfNoiseProfile
+	if a.settings.connection() == connectionRemoteIP {
+		profile = a.settings.RFNoiseByBand[key.band]
+	}
+	if key.vfo != rfNoiseUnknownVFO {
+		vfoProfile := a.settings.RFNoiseFloor[key.band][key.vfo]
+		if vfoProfile.ThresholdDB != 0 {
+			profile = vfoProfile
+		}
+	}
+	if profile.ThresholdDB >= rfNoiseMinDB && profile.ThresholdDB <= rfNoiseMaxDB {
 		r.noiseThreshold.enabled = profile.Enabled
 		r.noiseThreshold.delta = profile.ThresholdDB - rfNoiseDefaultDB
 	}
@@ -60,16 +79,28 @@ func (a *app) updateNoiseControl(mouse rl.Vector2) bool {
 		return false
 	}
 	key, noise := r.noiseKey, r.noiseThreshold
-	if a.settings.RFNoiseFloor == nil {
-		a.settings.RFNoiseFloor = make(map[byte][2]rfNoiseProfile)
-	}
-	profiles := a.settings.RFNoiseFloor[key.band]
-	profiles[key.vfo] = rfNoiseProfile{Enabled: noise.enabled, ThresholdDB: noise.thresholdDB()}
-	a.settings.RFNoiseFloor[key.band] = profiles
+	a.storeNoiseThreshold(key, noise)
 	if !noise.dragging {
 		a.save()
 	}
 	return true
+}
+
+func (a *app) storeNoiseThreshold(key rfNoiseKey, noise rfNoiseThreshold) {
+	profile := rfNoiseProfile{Enabled: noise.enabled, ThresholdDB: noise.thresholdDB()}
+	if key.vfo == rfNoiseUnknownVFO {
+		if a.settings.RFNoiseByBand == nil {
+			a.settings.RFNoiseByBand = make(map[byte]rfNoiseProfile)
+		}
+		a.settings.RFNoiseByBand[key.band] = profile
+		return
+	}
+	if a.settings.RFNoiseFloor == nil {
+		a.settings.RFNoiseFloor = make(map[byte][2]rfNoiseProfile)
+	}
+	profiles := a.settings.RFNoiseFloor[key.band]
+	profiles[key.vfo] = profile
+	a.settings.RFNoiseFloor[key.band] = profiles
 }
 
 func (n rfNoiseThreshold) thresholdDB() int { return rfNoiseDefaultDB + n.delta }

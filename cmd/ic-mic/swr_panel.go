@@ -129,6 +129,9 @@ func (a *app) updateSWR(mouse rl.Vector2) bool {
 	if clicked(mouse, swrTestButton()) {
 		state, _ := a.radio.snapshot()
 		p.openSavedSweep(state.Frequency)
+		if a.settings.connection() == connectionRemoteIP && !a.remoteIPState().BridgeSWR {
+			p.status = "El barrido automático de ROE todavía no está disponible en Remote-IP"
+		}
 		p.open = true
 		return true
 	}
@@ -160,6 +163,10 @@ func (p *swrPanel) openSavedSweep(center int64) {
 
 func (a *app) startSWR() {
 	p := &a.radio.swr
+	if a.settings.connection() == connectionRemoteIP && !a.remoteIPState().BridgeSWR {
+		p.status = "El barrido automático de ROE todavía no está disponible en Remote-IP"
+		return
+	}
 	state, online := a.radio.snapshot()
 	if !online || state.PowerPending || !state.TXKnown || state.TX || a.transmitting() || state.Frequency <= 0 {
 		p.status = "Conecta el Icom y deja la emisora en RX"
@@ -169,9 +176,15 @@ func (a *app) startSWR() {
 		p.status = "Selecciona USB o LSB con modulacion de audio USB"
 		return
 	}
-	client := a.radio.remote
+	var sweep func(context.Context, swr.Request, func(swr.Report)) error
+	legacySweep := a.radio.remote != nil
+	if client := a.radio.remote; client != nil {
+		sweep = client.Sweep
+	} else if direct := a.radio.remoteIP; direct != nil && a.remoteIPState().BridgeSWR {
+		sweep = direct.Sweep
+	}
 	session, local := a.radio.session.(*civ.Session)
-	if client == nil {
+	if sweep == nil {
 		if !local || a.txView.engine == nil || !a.txView.engine.Status().Running {
 			p.status = "El audio TX no está activo. Revisa Audio → TX"
 			return
@@ -196,12 +209,11 @@ func (a *app) startSWR() {
 		defer close(done)
 		defer close(reports)
 		send := func(report swr.Report) { reports <- report }
-		if client != nil {
-			err := client.Sweep(ctx, request, send)
-			switch {
-			case ctx.Err() != nil:
+		if sweep != nil {
+			err := sweep(ctx, request, send)
+			if legacySweep && ctx.Err() != nil {
 				send(swr.Report{Status: "Barrido cancelado"})
-			case err != nil:
+			} else if err != nil {
 				send(swr.Report{Status: "Error de ROE: " + err.Error()})
 			}
 			return
@@ -223,7 +235,7 @@ func (p *swrPanel) drawButtons() {
 	drawRFOptionSize(swrTestButton(), "TEST", p.open, 12)
 }
 
-func (p *swrPanel) draw(center int64) {
+func (p *swrPanel) draw(center int64, canStart bool) {
 	if !p.open {
 		return
 	}
@@ -238,7 +250,12 @@ func (p *swrPanel) draw(center int64) {
 	if p.cancel != nil {
 		play = "DETENER"
 	}
-	drawConsoleButton(swrPlayButton(), play, p.cancel != nil, true)
+	if !canStart && p.cancel == nil {
+		drawConsolePanel(swrPlayButton(), consoleEdge)
+		drawConsoleText(semiboldFont, play, swrPlayButton(), 19, color.muted)
+	} else {
+		drawConsoleButton(swrPlayButton(), play, p.cancel != nil, true)
+	}
 	preview := swr.Frequencies(center, swr.Steps[p.step], 13-2*p.count)
 	points := p.points
 	if len(points) != len(preview) || p.resultStep != swr.Steps[p.step] ||

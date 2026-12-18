@@ -56,6 +56,7 @@ type radioPanel struct {
 	remoteEdit                            int
 	remotePassword                        string
 	remoteIPPassword                      string
+	remoteIPRemember                      bool
 	rxAudio                               remoteRXPlayback
 	txAudio                               remoteTX
 	step, meter                           int
@@ -160,7 +161,9 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 		return true
 	}
 	if clicked(mouse, connectionRect()) {
-		if a.remoteConnected() || a.ptt.Connected() {
+		if a.settings.connection() == connectionRemoteIP {
+			a.toggleRadioPower()
+		} else if a.remoteConnected() || a.ptt.Connected() {
 			a.disconnectRadio()
 		} else if a.settings.isRemote() {
 			a.connectRemote()
@@ -196,12 +199,12 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 }
 
 func (a *app) toggleRadioPower() {
-	if a.settings.connection() == connectionRemoteIP {
-		a.message = "Enciende la emisora y conecta desde CFG"
-		return
-	}
 	if a.transmitting() || a.radio.swr.cancel != nil {
 		a.message = "Espera a que la emisora vuelva a recepción"
+		return
+	}
+	if a.settings.connection() == connectionRemoteIP {
+		a.toggleRemoteIPConnection()
 		return
 	}
 	if a.settings.connection() == connectionRemoteUSB && a.radio.remote == nil {
@@ -264,12 +267,46 @@ func drawRadioPower(state civ.State, online bool) {
 	case state.PoweredOff:
 		shade = color.red
 	}
+	drawRadioPowerGlyph(shade, rl.NewColor(18, 18, 21, 255))
+}
+
+func drawRadioPowerGlyph(shade, fill rl.Color) {
 	rect := radioPowerRect()
-	rl.DrawRectangleRounded(rect, .24, 8, rl.NewColor(18, 18, 21, 255))
+	rl.DrawRectangleRounded(rect, .24, 8, fill)
 	rl.DrawRectangleRoundedLinesEx(rect, .24, 8, 2, shade)
 	center := rl.NewVector2(rect.X+rect.Width/2, rect.Y+rect.Height/2)
 	rl.DrawRing(center, 8, 11, -54, 234, 32, shade)
 	rl.DrawLineEx(rl.NewVector2(center.X, center.Y-13), rl.NewVector2(center.X, center.Y-2), 3, shade)
+}
+
+func drawRemoteIPPower(ip icomlan.State) {
+	shade, fill := color.red, rl.NewColor(52, 13, 19, 255)
+	switch {
+	case ip.Connecting || ip.PowerPending:
+		shade, fill = color.amber, rl.NewColor(48, 34, 12, 255)
+	case ip.Ready:
+		shade, fill = color.green, rl.NewColor(6, 37, 16, 255)
+	case ip.Standby:
+		shade, fill = color.amber, rl.NewColor(48, 34, 12, 255)
+	}
+	drawRadioPowerGlyph(shade, fill)
+	rect := radioPowerRect()
+	x, y := int32(rect.X+rect.Width-7), int32(rect.Y+rect.Height-7)
+	switch {
+	case ip.Connecting || ip.PowerPending:
+		active := int(rl.GetTime()*4) % 3
+		for i := range 3 {
+			tint := mix(fill, shade, .45)
+			if i == active {
+				tint = shade
+			}
+			rl.DrawCircle(x-int32(2-i)*6, y, 2, tint)
+		}
+	case ip.Ready:
+		rl.DrawCircle(x, y, 3, shade)
+	default:
+		rl.DrawCircleLines(x, y, 3, shade)
+	}
 }
 
 func (a *app) drawNavigation() {
@@ -277,8 +314,10 @@ func (a *app) drawNavigation() {
 	ip := a.remoteIPState()
 	if a.settings.connection() == connectionRemoteIP {
 		online = ip.Ready
+		drawRemoteIPPower(ip)
+	} else {
+		drawRadioPower(radioState, online)
 	}
-	drawRadioPower(radioState, online)
 	drawMilitaryText("IC-RADIO", 83, 7, 50, color.text)
 	drawText("by EA3IWW", 336, 24, 21, color.muted)
 	for i, name := range []string{"OPERACIÓN", "AUDIO", "CFG"} {
@@ -323,6 +362,8 @@ func (a *app) drawNavigation() {
 	}
 	if ip.Connecting {
 		state, shade, fill = "CONECTANDO", color.amber, rl.NewColor(48, 34, 12, 255)
+	} else if ip.Standby {
+		state, shade, fill = "STANDBY", color.amber, rl.NewColor(48, 34, 12, 255)
 	} else if a.radio.remoteIP != nil && !ip.Ready {
 		state = "ERROR DE CONEXIÓN"
 	}
@@ -363,6 +404,8 @@ func (a *app) connectFromHeader() {
 func (a *app) disconnectRadio() {
 	a.localRXAudio.enabled.Store(false)
 	if a.radio.remoteIP != nil {
+		a.stopRemoteTX()
+		a.stopRemoteAudio()
 		a.radio.remoteIP.Close()
 		a.radio.remoteIP = nil
 	}
@@ -405,6 +448,12 @@ func (a *app) applyInitialVFO() {
 	if !r.initialVFOPending || !online || state.PowerPending || !state.TXKnown || state.TX || a.transmitting() || state.Tuner == 2 {
 		return
 	}
+	if a.settings.connection() == connectionRemoteIP && r.initialVFOAttempt.IsZero() && state.VFOKnown {
+		if !state.FrequencyAt.Before(state.VFOAt) {
+			r.initialVFOPending = false
+		}
+		return
+	}
 	if !r.initialVFOAttempt.IsZero() && state.VFOKnown && state.VFO == 0 && state.VFOAt.After(r.initialVFOBaseline) {
 		if !state.FrequencyAt.Before(state.VFOAt) {
 			r.initialVFOPending = false
@@ -427,7 +476,7 @@ func (a *app) civAddress() byte {
 func (a *app) updateRadioConfig(mouse rl.Vector2) {
 	r := &a.radio
 	if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
-		configPress, configPressUntil = mouse, time.Now().Add(130*time.Millisecond)
+		configPress, configPressUntil = mouse, time.Now().Add(180*time.Millisecond)
 	}
 	if !r.editing && r.remoteEdit == 0 {
 		if a.updateConfigSelectors(mouse) {
@@ -514,28 +563,28 @@ const (
 	configSignal
 	configUpdates
 	configMobile
-	configSelectorY = 326
+	configSelectorY = 331
 )
 
 var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES", "MICRÓFONO ANDROID"}
-var configContentRect = rl.NewRectangle(36, 389, 1528, 486)
+var configContentRect = rl.NewRectangle(36, 402, 1528, 473)
 
 var (
 	configCOM         = configControl(64, 178)
 	configCIVAddress  = configControl(293, 178)
 	configCIVToggle   = configControl(522, 178)
 	configPTTLine     = configControl(751, 178)
-	configSearchPorts = configControl(1094, 240)
-	configConnect     = configControl(1325, 240)
-	configOnTop       = configControl(1359, configSelectorY)
+	configSearchPorts = configControl(1102, 249)
+	configConnect     = configControl(1331, 249)
+	configOnTop       = configControl(1345, configSelectorY)
 )
 
 func configSelector(index int) rl.Rectangle {
-	return configControl(36+219*float32(index), configSelectorY)
+	return configControl(50+219*float32(index), configSelectorY)
 }
 
 func (a *app) configPanelEnabled(panel configPanel) bool {
-	return !a.settings.isRemote() || panel != configPTT && panel != configSignal
+	return !a.settings.isRemote() || panel != configSignal && (panel != configPTT || a.settings.connection() == connectionRemoteIP)
 }
 
 func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
@@ -580,13 +629,15 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 	default:
 		a.drawLocalConfig()
 	}
+	drawConfigCard(rl.NewRectangle(36, 319, 1528, 66))
+	rl.DrawLine(1328, 329, 1328, 375, configEdge)
 	for index, label := range configPanelLabels {
 		panel := configPanel(index)
 		rect := configSelector(index)
 		enabled := a.configPanelEnabled(panel)
 		drawConfigButton(rect, label, a.configPanel == panel, enabled && !a.radio.editing && a.radio.remoteEdit == 0, false)
 		if !enabled && rl.CheckCollisionPointRec(mouse, rect) {
-			drawText("Solo en modo local", 1152, 337, 16, configMuted)
+			drawConsoleText(semiboldFont, "Solo en modo local", rl.NewRectangle(1145, configSelectorY, 170, 44), 15, configMuted)
 		}
 	}
 	onTop := "FIJAR VENTANA"
@@ -596,7 +647,7 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 	drawConfigButton(configOnTop, onTop, a.settings.AlwaysOnTop, !a.radio.editing && a.radio.remoteEdit == 0, false)
 	switch a.configPanel {
 	case configPTT:
-		a.drawPTTSettings(mouse)
+		a.drawPTTSettings()
 	case configSignal:
 		a.drawSignalEditor(mouse)
 	case configUpdates:
@@ -610,10 +661,11 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 
 func (a *app) drawLocalConfig() {
 	drawConfigCard(configConnectionCard)
+	drawConfigConnectionDivider()
 	a.drawConnectionMode()
 	drawText("Conexión USB", 64, 110, 30, configText)
 	for i, label := range []string{"PUERTO SERIE", "DIRECCIÓN CI-V", "CONTROL DE RADIO", "LÍNEA PTT"} {
-		drawText(label, int32(64+229*i), 150, 16, configMuted)
+		drawText(label, int32(64+229*i), configFieldLabelY, 16, configMuted)
 	}
 	connected := a.ptt.Connected()
 	editable := !connected && !a.radio.editing
@@ -640,15 +692,15 @@ func (a *app) drawLocalConfig() {
 	}
 	drawConfigButton(configConnect, label, false, !a.radio.editing && (connected || len(a.ports) > 0), !connected)
 	if connected {
-		drawConfigStatus(64, 237, "PUERTO ABIERTO", configAccent)
+		drawConfigStatus(64, 244, "PUERTO ABIERTO", configAccent)
 	} else {
-		drawConfigStatus(64, 237, "USB DESCONECTADO", configMuted)
+		drawConfigStatus(64, 244, "USB DESCONECTADO", configMuted)
 	}
 	message := a.message
 	if a.radio.editing {
 		message = "Intro para guardar · Esc para cancelar"
 	}
-	drawText(ellipsis(message, 85), 64, 269, 17, configMuted)
+	drawText(ellipsis(message, 85), 64, 273, 17, configMuted)
 }
 
 func (r *radioPanel) collectInput(allowed string, limit int) {
@@ -664,10 +716,7 @@ func (r *radioPanel) collectInput(allowed string, limit int) {
 }
 
 func (a *app) updateOperation(mouse rl.Vector2) {
-	if a.settings.connection() == connectionRemoteIP {
-		a.updateRemoteIPTuning(mouse)
-		return
-	}
+	direct := a.settings.connection() == connectionRemoteIP
 	r := &a.radio
 	if r.cancelled {
 		r.cancelled = false
@@ -720,10 +769,10 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 			return
 		}
 		r.collectInput("0123456789.,", 12)
-		if rl.IsKeyPressed(rl.KeyEnter) {
+		if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
 			hz, err := parseFrequencyInput(r.input)
 			if err == nil && canTune && !a.transmitting() && r.swr.cancel == nil && r.commitTuning(state, hz) {
-				r.editing, r.editTX = false, false
+				r.editing, r.editTX, a.message = false, false, ""
 			} else {
 				a.message = "Frecuencia no válida o sintonía no disponible"
 			}
@@ -733,8 +782,10 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 	if r.modeMenu {
 		if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
 			for i := range radioModes {
-				if i != 6 && online && state.TXKnown && !state.TX && !a.ptt.TX() && clicked(mouse, modeOption(i)) {
-					r.session.SetMode(byte(i))
+				if i != 6 && online && state.TXKnown && !state.TX && !a.transmitting() && clicked(mouse, modeOption(i)) {
+					if r.session.SetMode(byte(i)) {
+						a.message = ""
+					}
 				}
 			}
 			r.modeMenu = false
@@ -826,7 +877,9 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 		}
 		if rl.IsMouseButtonPressed(rl.MouseLeftButton) {
 			shown, _ := r.shownFrequency(state, online, time.Now())
-			if digit := splitDigitAt(shown, mouse); digit != 0 {
+			if direct {
+				r.digitStep = nearestSplitDigit(shown, mouse.X)
+			} else if digit := splitDigitAt(shown, mouse); digit != 0 {
 				r.digitStep = digit
 			} else {
 				r.editing, r.editTX, r.input = true, false, ""
@@ -850,7 +903,8 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 		r.commitTuning(state, quantizeFrequency(rfFrequency(tuneArea, mouse.X, sweep), clickStep))
 	}
 	wheelStep := operationTuningStep(r.digitStep, step,
-		rl.CheckCollisionPointRec(mouse, frequencyRect()) || rl.CheckCollisionPointRec(mouse, graph))
+		rl.CheckCollisionPointRec(mouse, frequencyRect()) || rl.CheckCollisionPointRec(mouse, graph) ||
+			direct && rl.CheckCollisionPointRec(mouse, waterfall))
 	a.tuneExternalDial(rxTuningFrequency(state, time.Now()), canTune && !a.transmitting() && r.swr.cancel == nil && !r.modeMenu)
 	if delta := rl.GetMouseWheelMove(); canTune && wheelStep != 0 && delta != 0 && state.Frequency > 0 {
 		r.wheel.queue(time.Now(), rxTuningFrequency(state, time.Now()), wheelStep, float64(delta))
@@ -900,15 +954,14 @@ func rfFrequency(graph rl.Rectangle, x float32, sweep civ.Sweep) int64 {
 func quantizeFrequency(hz, step int64) int64 { return (hz + step/2) / step * step }
 
 func (a *app) drawOperation(mouse rl.Vector2) {
-	if a.settings.connection() == connectionRemoteIP {
-		a.drawRemoteIPOperation()
-		return
-	}
 	r := &a.radio
 	var state civ.State
 	var peaks [civ.Samples]byte
+	direct := a.settings.connection() == connectionRemoteIP
+	var dataMode bool
 	if r.session != nil {
 		state, peaks = r.session.TakeDisplaySnapshot()
+		dataMode = state.IF.Data != 0
 	}
 	online := time.Since(state.LastReply) < 2*time.Second && state.Error == ""
 	a.updateNoiseProfile(state, online)
@@ -918,7 +971,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	if online && state.TXKnown {
 		status, shade = "RX", color.green
 	}
-	transmitting := a.transmitting() || online && state.TX
+	transmitting := online && state.TX || !direct && a.transmitting()
 	if transmitting {
 		status, shade = "TX", color.red
 	}
@@ -936,6 +989,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	mode := "MODO"
 	if online && state.ModeKnown && int(state.Mode) < len(radioModes) {
 		mode = radioModes[state.Mode]
+		if direct && dataMode {
+			mode += "-D"
+		}
 	}
 	modeBox := modeRect()
 	drawAccentControl(modeBox, "", rl.NewColor(191, 69, 240, 255), online)
@@ -953,7 +1009,11 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 		state.VFOKnown = false
 	}
 	if online && !state.VFOKnown {
-		drawText("?", 282, 112, 17, color.amber)
+		label := "?"
+		if direct && r.initialVFOPending {
+			label = "…"
+		}
+		drawText(label, 282, 112, 17, color.amber)
 	}
 	drawVFOButtons(state, online)
 	filterLabel := "FILTRO RX"
@@ -1006,7 +1066,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	if !state.TX && !a.transmitting() {
 		r.cluster.drawMenus(mouse)
 	}
-	r.swr.draw(state.Frequency)
+	r.swr.draw(state.Frequency, !direct || a.remoteIPState().BridgeSWR)
 	if r.confirmVFOEqualize {
 		drawVFOEqualizeConfirmation()
 	}
@@ -1022,7 +1082,18 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	a.drawOutputControls(state, online)
 	drawMonitorButton(operationMonitor(), a.monitorEnabled())
 	drawConsoleButton(operationReset(), "RESET SAFE", a.txSignal.safetyActive.Load(), false)
-	if msg := a.message; msg != "" {
+	msg := a.message
+	if direct {
+		ip := a.remoteIPState()
+		if ip.Message != "" {
+			msg = ip.Message
+		} else if detail := a.remoteIPModulationStatus(state, ip); detail != "" {
+			msg = detail
+		} else if msg == "" {
+			msg = a.remoteIPMessage(ip)
+		}
+	}
+	if msg != "" {
 		drawText(ellipsis(msg, 100), 565, 852, 15, color.muted)
 	}
 	if r.modeMenu {
@@ -1044,12 +1115,19 @@ func (a *app) drawRadioMeter(state civ.State, online bool) {
 			code = 0x11
 		}
 	}
-	drawConsoleText(semiboldFont, meter.label, rl.NewRectangle(1043, 134, 87, 37), 22, color.text)
+	label := meter.label
+	if meter.code == 0 && state.TX {
+		label = "Po"
+	}
+	drawConsoleText(semiboldFont, label, rl.NewRectangle(1043, 134, 87, 37), 22, color.text)
 	const x, y, width, segments = 1140, 136, 417, 32
 	valid := online && time.Since(state.MeterAt[code]) < time.Second
 	level := 0.0
 	if valid {
 		level = float64(state.Meters[code]) / 255
+		if code == 0x11 {
+			level = txPowerPercent(state.Meters[code]) / 100
+		}
 	}
 	for i := 0; i < segments; i++ {
 		shade := color.signal
@@ -1064,7 +1142,7 @@ func (a *app) drawRadioMeter(state civ.State, online bool) {
 		}
 		rl.DrawRectangle(x+int32(i)*width/segments, y, width/segments-2, 18, shade)
 	}
-	if meter.code == 0 || code == 2 {
+	if code == 2 {
 		for _, tick := range []struct {
 			at    int32
 			label string
@@ -1082,7 +1160,7 @@ func (a *app) drawRadioMeter(state civ.State, online bool) {
 			rl.DrawLine(p, 122, p, 132, shade)
 		}
 	}
-	if meter.code == 0 || code == 0x11 {
+	if code == 0x11 {
 		rl.DrawLine(x, 166, x+width, 166, color.muted)
 		for i, label := range []string{"0", "25", "50", "75", "100 %"} {
 			p := x + int32(i)*width/4
@@ -1143,6 +1221,9 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 		if a.ptt.Connected() {
 			message = "Esperando espectro · abre SCOPE en el IC-7300"
 		}
+		if a.settings.connection() == connectionRemoteIP && online {
+			message = "Esperando espectro de la MK2"
+		}
 		if !state.Sweep.At.IsZero() && time.Since(state.Sweep.At) < 2*time.Second {
 			message = "Frecuencia fuera del rango del scope"
 		}
@@ -1164,7 +1245,12 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 		label := rl.NewRectangle(button.X, button.Y+button.Height, button.Width, graph.Y-button.Y-button.Height)
 		drawConsoleText(semiboldFont, fmt.Sprintf("REF %+.1f dB", state.ScopeRefDB), label, 13, color.muted)
 	}
-	r.envelope.update(sweep, peaks, time.Now())
+	now := time.Now()
+	if a.settings.connection() == connectionRemoteIP {
+		r.envelope.updateNetwork(sweep, peaks, now)
+	} else {
+		r.envelope.update(sweep, peaks, now)
+	}
 	clipped := false
 	for i, sample := range r.envelope.levels {
 		x := graph.X + float32(i)*graph.Width/(civ.Samples-1)
@@ -1193,7 +1279,6 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mous
 	if r.texture.ID != 0 {
 		rl.DrawTexturePro(r.texture, rl.NewRectangle(.5, 0, civ.Samples-1, waterfallRows), waterfall, rl.Vector2{}, 0, rl.White)
 	}
-	now := time.Now()
 	hz, exact := r.shownFrequency(state, online, now)
 	confirmedRX, tx := state.EffectiveTuning(now)
 	rx := confirmedRX
@@ -1238,7 +1323,7 @@ func (r *radioPanel) updateWaterfall(sweep civ.Sweep) {
 	}
 	copy(r.pixels[civ.Samples:], r.pixels[:len(r.pixels)-civ.Samples])
 	for i, level := range sweep.Levels {
-		r.pixels[i] = waterfallColor(level)
+		r.pixels[i] = waterfallColor(byte(r.noiseThreshold.displayLevel(float32(level))))
 	}
 	rl.UpdateTexture(r.texture, r.pixels)
 	r.lastSweep = sweep

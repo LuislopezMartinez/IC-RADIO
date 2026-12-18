@@ -1,0 +1,239 @@
+package icomlan
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"math"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/LuislopezMartinez/IC-RADIO/internal/audioopus"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/swr"
+)
+
+type bridgeTestRadio struct {
+	mu        sync.Mutex
+	frequency int64
+	mode      byte
+	tx        bool
+	off       bool
+}
+
+func (r *bridgeTestRadio) SetRadioPower(on bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.off = !on
+	return true
+}
+
+func (r *bridgeTestRadio) Snapshot() civ.State {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	sweep := civ.Sweep{Low: r.frequency - 5000, High: r.frequency + 5000, Center: r.frequency, At: now}
+	sweep.Levels[3] = 92
+	return civ.State{Frequency: r.frequency, FrequencyAt: now, TXKnown: true, TX: r.tx, TXAt: now,
+		PoweredOff: r.off, Sweep: sweep, TXSweep: sweep}
+}
+
+func (r *bridgeTestRadio) Exchange(_ context.Context, data []byte) ([]byte, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch data[0] {
+	case 5:
+		r.frequency, _ = civ.DecodeFrequency(data[1:])
+		return []byte{0xfb}, nil
+	case 6:
+		r.mode = data[1]
+		return []byte{0xfb}, nil
+	case 0x26:
+		return []byte{0x26, 0, r.mode, 0, 1}, nil
+	case 0x15:
+		return []byte{0x15, data[1], 0, 0x50}, nil
+	}
+	return nil, errors.New("sin respuesta de prueba")
+}
+
+func TestRemoteIPClientAgainstUSBBridge(t *testing.T) {
+	t.Run("PCM", func(t *testing.T) { testRemoteIPClientAgainstUSBBridge(t, false) })
+	t.Run("Opus", func(t *testing.T) {
+		codec, err := audioopus.New()
+		if err != nil {
+			t.Skip(err)
+		}
+		codec.Close()
+		testRemoteIPClientAgainstUSBBridge(t, true)
+	})
+}
+
+func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool) {
+	radio := &bridgeTestRadio{frequency: 7100000, mode: 1}
+	rx := make(chan []byte, 1)
+	writes := make(chan []float32, 4)
+	tx := &BridgeTX{
+		Ready: func() bool { return !radio.Snapshot().TX },
+		Keyed: func() bool { return radio.Snapshot().TX },
+		Key: func(on bool) error {
+			radio.mu.Lock()
+			defer radio.mu.Unlock()
+			radio.tx = on
+			return nil
+		},
+		Start: func() error { return nil },
+		Stop:  func() {},
+		Write: func(samples []float32) {
+			select {
+			case writes <- samples:
+			default:
+			}
+		},
+	}
+	const secret = "radioTest~9"
+	cfg := ServerConfig{Username: "ic-radio", Authenticate: func(password string) bool { return password == secret },
+		Radio: radio, RX: rx, TX: tx, Sweep: func(ctx context.Context, request swr.Request, report func(swr.Report)) error {
+			report(swr.Report{Status: "Midiendo"})
+			if request.Count == 5 {
+				<-ctx.Done()
+				report(swr.Report{Status: "Barrido detenido", Final: true})
+			} else {
+				report(swr.Report{Points: request.ValidatedPoints(), Status: "Barrido completado", Final: true})
+			}
+			return nil
+		}}
+	var server *Server
+	for range 10 {
+		probe := listenTestUDP(t)
+		cfg.Port = uint16(probe.LocalAddr().(*net.UDPAddr).Port)
+		_ = probe.Close()
+		if candidate, err := Listen(cfg); err == nil {
+			server = candidate
+			break
+		}
+	}
+	if server == nil {
+		t.Fatal("no hay tres puertos UDP consecutivos libres")
+	}
+	defer server.Close()
+	server.opusAvailable = useOpus
+	serverCtx, cancelServer := context.WithCancel(context.Background())
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- server.Serve(serverCtx) }()
+	defer func() {
+		cancelServer()
+		if err := <-serverDone; err != nil {
+			t.Error(err)
+		}
+	}()
+	clientCfg := Config{Host: "127.0.0.1", Port: cfg.Port, Address: DefaultCIV, Username: cfg.Username, Password: "incorrect"}
+	rejected := Connect(clientCfg)
+	awaitTestState(t, rejected, nil, func(s State) bool { return !s.Connecting && !s.Ready && s.Message != "" })
+	rejected.Close()
+	clientCfg.Password = secret
+	c := Connect(clientCfg)
+	defer c.Close()
+	awaitTestState(t, c, nil, func(s State) bool {
+		return s.USBBridge && s.Ready && s.Frequency == 7100000 && s.AudioReady && s.TXKnown
+	})
+	awaitTestState(t, c, nil, func(s State) bool { return s.Sweep.Levels[3] == 92 && s.ModeKnown })
+	if !c.Operation().Tune(7200000) {
+		t.Fatal("tune rejected")
+	}
+	awaitTestState(t, c, nil, func(s State) bool { return s.Frequency == 7200000 && !s.Tuning })
+	if !c.Operation().SetMode(0) {
+		t.Fatal("mode rejected")
+	}
+	awaitTestState(t, c, nil, func(s State) bool { return s.Mode == 0 && !s.ChangingMode })
+	if c.Snapshot().OpusAudio != useOpus {
+		t.Fatal("unexpected negotiated codec")
+	}
+	pcm := []byte{0, 64, 0, 192}
+	if useOpus {
+		pcm = make([]byte, 1920)
+		for i := 0; i < len(pcm)/2; i++ {
+			sample := int16(14000 * math.Sin(2*math.Pi*440*float64(i)/48000))
+			binary.LittleEndian.PutUint16(pcm[2*i:], uint16(sample))
+		}
+	}
+	checkAudio := func(direction string, samples []float32) {
+		t.Helper()
+		if !useOpus {
+			if len(samples) != 2 || samples[0] != .5 || samples[1] != -.5 {
+				t.Fatalf("%s: %v", direction, samples)
+			}
+			return
+		}
+		var peak float32
+		for _, sample := range samples {
+			peak = max(peak, sample, -sample)
+		}
+		if len(samples) != 960 || peak < .1 {
+			t.Fatalf("%s: %d samples with peak %.3f", direction, len(samples), peak)
+		}
+	}
+	rx <- pcm
+	select {
+	case samples := <-c.RXAudio():
+		checkAudio("RX", samples)
+	case <-time.After(2 * time.Second):
+		t.Fatal("no RX audio")
+	}
+	ctx, cancel := context.WithCancel(serverCtx)
+	defer cancel()
+	blocks := make(chan []byte, 2)
+	blocks <- []byte{0, 0}
+	done := make(chan error, 1)
+	go func() { done <- c.Transmit(ctx, blocks) }()
+	awaitTestState(t, c, nil, func(s State) bool { return s.TX })
+	blocks <- pcm
+	select {
+	case samples := <-writes:
+		checkAudio("TX", samples)
+	case <-time.After(time.Second):
+		t.Fatal("no TX audio")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil || radio.Snapshot().TX {
+			t.Fatalf("PTT no liberado: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("sin confirmación de RX")
+	}
+	awaitTestState(t, c, nil, func(s State) bool { return s.BridgeSWR && s.BridgePower && !s.TX })
+	for _, count := range []int{3, 5} {
+		sweepCtx, cancelSweep := context.WithTimeout(serverCtx, 4*time.Second)
+		var final swr.Report
+		err := c.Sweep(sweepCtx, swr.Request{Center: 7200000, Step: 10000, Count: count}, func(report swr.Report) {
+			if report.Status == "Midiendo" && count == 5 {
+				cancelSweep()
+			}
+			if report.Final {
+				final = report
+			}
+		})
+		cancelSweep()
+		if err != nil || !final.Final || count == 3 && len(final.Points) != count ||
+			count == 5 && final.Status != "Barrido detenido" {
+			t.Fatalf("barrido %d: %+v, %v", count, final, err)
+		}
+	}
+	awaitTestState(t, c, nil, func(s State) bool { return time.Since(s.standbyAllowedAt) < 3*time.Second })
+	awaitTestState(t, c, nil, func(s State) bool { return c.RequestStandby() || s.PowerPending })
+	awaitTestState(t, c, nil, func(s State) bool { return s.Standby })
+	if !radio.Snapshot().PoweredOff {
+		t.Fatal("el puente confirmó apagado sin confirmación USB")
+	}
+	c.Close()
+	clientCfg.WakeOnConnect = true
+	reconnected := Connect(clientCfg)
+	defer reconnected.Close()
+	awaitTestState(t, reconnected, nil, func(s State) bool { return s.Ready && s.Frequency == 7200000 })
+	if radio.Snapshot().PoweredOff {
+		t.Fatal("la orden de despertar no llegó al puerto USB")
+	}
+}

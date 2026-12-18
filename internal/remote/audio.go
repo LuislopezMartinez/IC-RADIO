@@ -49,18 +49,8 @@ func (a *RXAudio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	listener := make(chan []byte, 4)
-	a.mu.Lock()
-	if a.listeners == nil {
-		a.listeners = make(map[chan []byte]struct{})
-	}
-	a.listeners[listener] = struct{}{}
-	a.mu.Unlock()
-	defer func() {
-		a.mu.Lock()
-		delete(a.listeners, listener)
-		a.mu.Unlock()
-	}()
+	listener, unsubscribe := a.Subscribe()
+	defer unsubscribe()
 	w.Header().Set("Content-Type", audioFormat)
 	w.Header().Set("Cache-Control", "no-store")
 	controller := http.NewResponseController(w)
@@ -73,18 +63,27 @@ func (a *RXAudio) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case <-timer.C:
 			return
 		case block := <-listener:
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
 			timer.Reset(2 * time.Second)
 			_ = controller.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			if _, err := w.Write(block); err != nil || controller.Flush() != nil {
 				return
 			}
 		}
+	}
+}
+
+func (a *RXAudio) Subscribe() (<-chan []byte, func()) {
+	listener := make(chan []byte, 4)
+	a.mu.Lock()
+	if a.listeners == nil {
+		a.listeners = make(map[chan []byte]struct{})
+	}
+	a.listeners[listener] = struct{}{}
+	a.mu.Unlock()
+	return listener, func() {
+		a.mu.Lock()
+		delete(a.listeners, listener)
+		a.mu.Unlock()
 	}
 }
 

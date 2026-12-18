@@ -24,10 +24,10 @@ var remoteIPFields = [...]struct {
 	rect  rl.Rectangle
 	limit int
 }{
-	{editRemoteIPHost, "DIRECCIÓN DE LA EMISORA", rl.NewRectangle(64, 178, 350, 44), 253},
+	{editRemoteIPHost, "DIRECCIÓN IP O NOMBRE", rl.NewRectangle(64, 178, 350, 44), 253},
 	{editRemoteIPPort, "PUERTO UDP", rl.NewRectangle(438, 178, 142, 44), 5},
-	{editRemoteIPUser, "USUARIO ICOM", rl.NewRectangle(604, 178, 235, 44), 16},
-	{editRemoteIPPassword, "CONTRASEÑA ICOM", rl.NewRectangle(863, 178, 350, 44), 16},
+	{editRemoteIPUser, "USUARIO DE RED", rl.NewRectangle(604, 178, 235, 44), 16},
+	{editRemoteIPPassword, "CONTRASEÑA DE RED", rl.NewRectangle(863, 178, 350, 44), 16},
 	{editRemoteIPAddress, "DIRECCIÓN CI-V", rl.NewRectangle(1237, 178, 293, 44), 2},
 }
 
@@ -58,15 +58,43 @@ func (a *app) remoteIPField(edit int) string {
 	return ""
 }
 
+func (a *app) remoteIPSecretScope() string {
+	return "IC-RADIO Remote-IP\x00" + strings.ToLower(a.settings.IcomLANHost) + "\x00" +
+		a.remoteIPField(editRemoteIPPort) + "\x00" + a.settings.IcomLANUser
+}
+
+func (a *app) loadRemoteIPPassword() {
+	a.radio.remoteIPPassword = ""
+	password, err := unprotectRemoteIPPassword(a.settings.IcomLANSecret, a.remoteIPSecretScope())
+	if err == nil && icomlan.ValidCredential(password) {
+		a.radio.remoteIPPassword = password
+	}
+}
+
+func (a *app) rememberRemoteIPPassword() {
+	r := &a.radio
+	if !r.remoteIPRemember || !a.remoteIPState().Ready {
+		return
+	}
+	r.remoteIPRemember = false
+	secret, err := protectRemoteIPPassword(r.remoteIPPassword, a.remoteIPSecretScope())
+	if err == nil {
+		a.settings.IcomLANSecret = secret
+		a.save()
+	}
+}
+
 func (a *app) connectRemoteIP() bool {
 	r := &a.radio
 	if r.remoteIP != nil {
+		a.stopRemoteAudio()
 		r.remoteIP.Close()
 		r.remoteIP = nil
+		r.session = nil
 	}
 	host := a.remoteIPField(editRemoteIPHost)
 	if !validRemoteHost(host) {
-		a.message = "Introduce la dirección de la emisora"
+		a.message = "Introduce la dirección de la emisora o del servidor"
 		r.page, r.remoteEdit, r.input = pageConfig, editRemoteIPHost, host
 		return false
 	}
@@ -78,21 +106,44 @@ func (a *app) connectRemoteIP() bool {
 		return false
 	}
 	if !icomlan.ValidCredential(a.settings.IcomLANUser) {
-		a.message = "Introduce el usuario de red configurado en la emisora"
+		a.message = "Introduce el usuario de red de la emisora o del servidor"
 		r.page, r.remoteEdit, r.input = pageConfig, editRemoteIPUser, a.settings.IcomLANUser
 		return false
 	}
 	if !icomlan.ValidCredential(r.remoteIPPassword) {
-		a.message = "Introduce la contraseña de red configurada en la emisora"
+		a.message = "Introduce la contraseña de red de la emisora o del servidor"
 		r.page, r.remoteEdit, r.input = pageConfig, editRemoteIPPassword, ""
 		return false
 	}
 	r.remoteIP = icomlan.Connect(icomlan.Config{
 		Host: host, Port: uint16(port), Address: byte(address),
 		Username: a.settings.IcomLANUser, Password: r.remoteIPPassword,
+		WakeOnConnect: true,
 	})
+	r.session = r.remoteIP.Operation()
+	r.requestInitialVFO()
+	r.remoteIPRemember = true
+	a.startRemoteAudio()
 	a.message = ""
 	return true
+}
+
+func (a *app) toggleRemoteIPConnection() {
+	ip := a.remoteIPState()
+	switch {
+	case ip.PowerPending:
+		return
+	case ip.Connecting:
+		a.disconnectRadio()
+	case ip.Ready && ip.USBBridge && !ip.BridgePower:
+		a.disconnectRadio()
+	case ip.Ready:
+		if a.radio.remoteIP.RequestStandby() {
+			a.message = ""
+		}
+	default:
+		a.connectRemoteIP()
+	}
 }
 
 func (a *app) updateRemoteIPConfig(mouse rl.Vector2) {
@@ -117,22 +168,16 @@ func (a *app) updateRemoteIPConfig(mouse rl.Vector2) {
 		}
 	}
 	ip := a.remoteIPState()
-	if clicked(mouse, configConnect) {
-		if ip.Ready || ip.Connecting {
-			a.disconnectRadio()
-		} else {
-			a.connectRemoteIP()
-		}
-		return
-	}
-	if ip.Ready || ip.Connecting {
+	if ip.Ready || ip.Connecting || ip.PowerPending {
 		return
 	}
 	for _, field := range remoteIPFields {
 		if clicked(mouse, field.rect) {
 			if r.remoteIP != nil {
+				a.stopRemoteAudio()
 				r.remoteIP.Close()
 				r.remoteIP = nil
+				r.session = nil
 			}
 			a.message = ""
 			r.remoteEdit, r.input = field.edit, a.remoteIPField(field.edit)
@@ -144,6 +189,7 @@ func (a *app) updateRemoteIPConfig(mouse rl.Vector2) {
 func (a *app) saveRemoteIPField() {
 	r := &a.radio
 	value := r.input
+	scope := a.remoteIPSecretScope()
 	switch r.remoteEdit {
 	case editRemoteIPHost:
 		value = strings.TrimSpace(value)
@@ -177,17 +223,25 @@ func (a *app) saveRemoteIPField() {
 		}
 		a.settings.IcomLANAddress = fmt.Sprintf("%02X", address)
 	}
+	if scope != a.remoteIPSecretScope() {
+		a.loadRemoteIPPassword()
+	}
 	r.remoteEdit, r.input, a.message = 0, "", ""
 	a.save()
 }
 
 func (a *app) drawRemoteIPConfig() {
 	drawConfigCard(configConnectionCard)
+	drawConfigConnectionDivider()
 	a.drawConnectionMode()
-	drawText("IC-7300MK2 por red local", 64, 110, 30, configText)
 	r, ip := &a.radio, a.remoteIPState()
+	title := "Emisora o servidor por red"
+	if ip.USBBridge {
+		title = "IC-7300 USB a través del servidor"
+	}
+	drawText(title, 64, 110, 30, configText)
 	for _, field := range remoteIPFields {
-		drawText(field.label, int32(field.rect.X), 150, 16, configMuted)
+		drawText(field.label, int32(field.rect.X), configFieldLabelY, 16, configMuted)
 		value, editing := a.remoteIPField(field.edit), r.remoteEdit == field.edit
 		if editing {
 			value = r.input
@@ -205,19 +259,29 @@ func (a *app) drawRemoteIPConfig() {
 		if editing {
 			value += "_"
 		}
-		drawConfigButton(field.rect, ellipsis(value, 31), editing, !ip.Connecting && !ip.Ready, false)
+		drawConfigButton(field.rect, ellipsis(value, 31), editing,
+			!ip.Connecting && !ip.Ready && (r.remoteEdit == 0 || editing), false)
 	}
-	label := "CONECTAR"
-	if ip.Connecting {
-		label = "CANCELAR"
-	} else if ip.Ready {
-		label = "DESCONECTAR"
+	drawText("Conexión desde la cabecera", 1250, 244, 15, configMuted)
+	status, tint := "REMOTE-IP DESCONECTADO", configMuted
+	switch {
+	case ip.PowerPending:
+		status, tint = "SOLICITANDO STANDBY", color.amber
+	case ip.Connecting:
+		status, tint = "CONECTANDO", color.amber
+	case ip.Ready:
+		status, tint = "MK2 CONECTADA", configAccent
+		if ip.USBBridge {
+			status = "PUENTE USB CONECTADO"
+		}
+	case ip.Standby:
+		status, tint = "STANDBY ACEPTADO", configMuted
+	case ip.Message != "":
+		status, tint = "ERROR DE CONEXIÓN", color.red
 	}
-	drawConfigButton(configConnect, label, false, r.remoteEdit == 0, !ip.Ready && !ip.Connecting)
-	drawText(ellipsis(a.remoteIPMessage(ip), 100), 64, 262, 17, configMuted)
+	drawConfigStatus(64, 244, status, tint)
+	drawText(ellipsis(a.remoteIPMessage(ip), 100), 64, 273, 17, configMuted)
 }
-
-var remoteIPFrequency = rl.NewRectangle(64, 177, 440, 68)
 
 func parseFrequencyInput(input string) (int64, error) {
 	value := strings.ReplaceAll(input, ",", ".")
@@ -231,46 +295,12 @@ func parseFrequencyInput(input string) (int64, error) {
 	return int64(math.Round(hz)), err
 }
 
-func (a *app) updateRemoteIPTuning(mouse rl.Vector2) {
-	r, ip := &a.radio, a.remoteIPState()
-	if r.editing {
-		r.collectInput("0123456789.,", 12)
-		if rl.IsKeyPressed(rl.KeyEnter) || rl.IsKeyPressed(rl.KeyKpEnter) {
-			hz, err := parseFrequencyInput(r.input)
-			if err == nil && ip.Ready && r.remoteIP.Tune(hz) {
-				r.editing, r.input, a.message = false, "", ""
-			} else {
-				a.message = "Comprueba la frecuencia y que la emisora esté conectada"
-			}
-		}
-		return
-	}
-	if ip.Ready && !ip.Tuning && (clicked(mouse, remoteIPFrequency) ||
-		rl.CheckCollisionPointRec(mouse, remoteIPFrequency) && rl.IsMouseButtonPressed(rl.MouseRightButton)) {
-		r.editing, r.input, a.message = true, "", ""
-	}
-}
-
-func (a *app) drawRemoteIPOperation() {
-	ip := a.remoteIPState()
-	drawConsolePanel(rl.NewRectangle(36, 91, 1500, 265), consoleEdge)
-	drawText("Frecuencia de la IC-7300MK2", 64, 119, 26, color.text)
-	value := "—"
-	if ip.Ready {
-		value = fmt.Sprintf("%.6f MHz", float64(ip.Frequency)/1e6)
-	}
-	if a.radio.editing {
-		value = a.radio.input + "_"
-	}
-	drawAccentControl(remoteIPFrequency, value, color.green, ip.Ready && !ip.Tuning)
-	if ip.Ready && !ip.Tuning {
-		drawText("Pulsa la frecuencia e introduce Hz o MHz. Confirma con Enter.", 64, 258, 18, color.muted)
-	}
-	drawText(ellipsis(a.remoteIPMessage(ip), 100), 64, 307, 18, color.muted)
-}
-
 func (a *app) remoteIPMessage(state icomlan.State) string {
 	switch {
+	case state.PowerPending:
+		return "Esperando confirmación de standby…"
+	case state.Standby:
+		return "Orden de standby aceptada por la MK2"
 	case a.message != "":
 		return a.message
 	case state.Message != "":
@@ -279,9 +309,13 @@ func (a *app) remoteIPMessage(state icomlan.State) string {
 		return "Conectando y leyendo frecuencia por CI-V…"
 	case state.Tuning:
 		return "Esperando confirmación de la frecuencia…"
+	case state.ChangingMode:
+		return "Esperando confirmación del modo…"
+	case state.Ready && state.USBBridge:
+		return "Conectado a la IC-7300 por el servidor USB"
 	case state.Ready:
 		return "Conectado directamente a la emisora"
 	default:
-		return "Configura la IP y el usuario de red de la emisora"
+		return "Configura la IP y el usuario de red de la emisora o del servidor"
 	}
 }

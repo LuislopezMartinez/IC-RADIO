@@ -3,11 +3,11 @@ package main
 import rl "github.com/gen2brain/raylib-go/raylib"
 
 func tuningKeyRect(index int) rl.Rectangle {
-	return rl.NewRectangle(50+505*float32(index), 730, 358, 48)
+	return rl.NewRectangle(64+499*float32(index), 730, 358, 48)
 }
 
 func clearTuningKeyRect(index int) rl.Rectangle {
-	return rl.NewRectangle(418+505*float32(index), 730, 102, 48)
+	return rl.NewRectangle(432+499*float32(index), 730, 102, 48)
 }
 
 func (a *app) updateTuningKeys(mouse rl.Vector2) {
@@ -59,7 +59,7 @@ func (a *app) updateTuningKeys(mouse rl.Vector2) {
 
 func (a *app) drawTuningKeys() {
 	d := &a.usbDial
-	drawText("Atajos de teclado", 50, 686, 24, configText)
+	drawText("Atajos de teclado", 64, 686, 24, configText)
 	for index, action := range usbActions {
 		key := a.settings.USBDial.Keys[index]
 		label := "ASIGNAR"
@@ -73,7 +73,7 @@ func (a *app) drawTuningKeys() {
 		}
 		drawButton(tuningKeyRect(index), action+"  ·  "+label, learning)
 	}
-	drawText(d.keyStatus, 50, 805, 18, color.muted)
+	drawText(d.keyStatus, 64, 805, 18, configMuted)
 }
 
 func tuningKeyModifiersDown() bool {

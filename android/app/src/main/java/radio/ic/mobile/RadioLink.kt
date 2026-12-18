@@ -9,6 +9,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -33,18 +34,25 @@ internal enum class RadioState {
     val transmitting get() = this == TX || this == TX_PC
 }
 
+internal data class RadioRoute(val radioConnected: Boolean, val androidMic: Boolean) {
+    companion object {
+        fun decode(flags: Int) = RadioRoute(flags and 1 != 0, flags and 2 != 0)
+    }
+}
+
 internal class RadioLink(
     context: Context,
     private val host: String,
     private val port: Int,
     private val key: String,
     private val onAuthenticated: () -> Unit,
-    private val onState: (RadioState) -> Unit,
+    private val onState: (RadioState, RadioRoute?) -> Unit,
     private val onClosed: (String) -> Unit,
     private val onMicFailure: () -> Unit
 ) {
     private val audio = context.getSystemService(AudioManager::class.java)
-    private val socket = Socket()
+    @Volatile private var socket = Socket()
+    @Volatile private var opus = false
     private val closed = AtomicBoolean()
     private val capture = AtomicBoolean()
     private val interactive = AtomicBoolean()
@@ -81,18 +89,23 @@ internal class RadioLink(
     private fun receive() {
         var message = "Se perdió la conexión con IC-RADIO"
         var confirmed = false
+        var decoder: OpusFrames? = null
         try {
-            socket.tcpNoDelay = true
-            socket.soTimeout = 1500
-            socket.connect(InetSocketAddress(host, port), 3000)
-            val input = DataInputStream(BufferedInputStream(socket.getInputStream()))
-            val output = DataOutputStream(BufferedOutputStream(socket.getOutputStream()))
-            output.frame(HELLO, "IC-RADIO/2 $key".toByteArray(Charsets.UTF_8))
+            decoder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) runCatching {
+                OpusFrames.open(true).close()
+                OpusFrames.open(false)
+            }.getOrNull() else null
+            val (input, output) = negotiate(decoder != null)
+            if (!opus) {
+                decoder?.close()
+                decoder = null
+            }
             Thread({ send(output) }, "IC-RADIO control").start()
             Thread(::captureMic, "IC-RADIO TX").start()
             Thread(::playRx, "IC-RADIO altavoz").start()
 
             var state: RadioState? = null
+            var route: RadioRoute? = null
             val buffer = ByteArray(MAX_PCM)
             while (!closed.get()) {
                 val type = input.readUnsignedByte()
@@ -101,29 +114,41 @@ internal class RadioLink(
                 input.readFully(buffer, 0, size)
                 when (type) {
                     STATUS -> {
-                        if (size != 1) throw IOException("Estado de radio inválido")
+                        if (size !in 1..2) throw IOException("Estado de radio inválido")
                         val next = RadioState.entries.getOrNull(buffer[0].toInt())
                             ?: throw IOException("Estado de radio inválido")
+                        val nextRoute = if (size == 2) RadioRoute.decode(buffer[1].toInt()) else null
                         if (!confirmed) {
                             confirmed = true
                             onAuthenticated()
                         }
-                        if (state == next) continue
-                        rxAudio.setEnabled(next.playsRx)
-                        capture.set(next.needsMic && interactive.get())
-                        if (capture.get()) {
-                            synchronized(wakeMic) { wakeMic.notifyAll() }
-                        } else {
-                            outgoing.removeIf { it.type == MIC_AUDIO }
-                            if (next.needsMic) ptt(CANCEL)
+                        if (state == next && route == nextRoute) continue
+                        if (state != next) {
+                            rxAudio.setEnabled(next.playsRx)
+                            capture.set(next.needsMic && interactive.get())
+                            if (capture.get()) {
+                                synchronized(wakeMic) { wakeMic.notifyAll() }
+                            } else {
+                                outgoing.removeIf { isMicAudio(it.type) }
+                                if (next.needsMic) ptt(CANCEL)
+                            }
                         }
                         state = next
-                        onState(next)
+                        route = nextRoute
+                        onState(next, nextRoute)
                     }
                     RADIO_AUDIO -> {
-                        if (size == 0 || size % 2 != 0) throw IOException("Audio RX inválido")
+                        if (opus || size == 0 || size % 2 != 0) throw IOException("Audio RX inválido")
                         if (state?.playsRx == true) {
                             rxAudio.offer(buffer, size)
+                        }
+                    }
+                    RADIO_OPUS -> {
+                        if (!opus || size == 0 || size > 1275) throw IOException("Audio Opus inválido")
+                        if (state?.playsRx == true) {
+                            checkNotNull(decoder).process(buffer.copyOf(size)) { pcm ->
+                                rxAudio.offer(pcm, pcm.size)
+                            }
                         }
                     }
                     else -> throw IOException("Respuesta incompatible")
@@ -135,8 +160,47 @@ internal class RadioLink(
             message = "No se pudo iniciar el audio del teléfono"
         } finally {
             close()
+            decoder?.close()
             onClosed(message)
         }
+    }
+
+    private fun negotiate(supportsOpus: Boolean): Pair<DataInputStream, DataOutputStream> {
+        val protocols = if (supportsOpus) listOf("4 OPUS", "3") else listOf("4 PCM")
+        for (protocol in protocols) {
+            try {
+                val streams = openStreams(protocol)
+                val input = streams.first
+                if (input.readUnsignedByte() != AUDIO_CODEC || input.readUnsignedShort() != 1) {
+                    throw IOException("El servidor no anuncia el códec")
+                }
+                opus = when (input.readUnsignedByte()) {
+                    0 -> false
+                    1 -> if (supportsOpus) true else throw IOException("Opus no disponible")
+                    else -> throw IOException("Códec de audio desconocido")
+                }
+                return streams
+            } catch (_: IOException) {
+                socket.close()
+                socket = Socket()
+            }
+        }
+        return openStreams("2")
+    }
+
+    private fun openStreams(version: String): Pair<DataInputStream, DataOutputStream> {
+        val active = socket
+        if (closed.get()) {
+            active.close()
+            throw IOException("Conexión cerrada")
+        }
+        active.tcpNoDelay = true
+        active.soTimeout = 1500
+        active.connect(InetSocketAddress(host, port), 3000)
+        val input = DataInputStream(BufferedInputStream(active.getInputStream()))
+        val output = DataOutputStream(BufferedOutputStream(active.getOutputStream()))
+        output.frame(HELLO, "IC-RADIO/$version $key".toByteArray(Charsets.UTF_8))
+        return input to output
     }
 
     private fun playRx() {
@@ -193,7 +257,7 @@ internal class RadioLink(
                 if (frame == null) {
                     output.frame(HEARTBEAT)
                 } else if (frame.type == CANCEL || interactive.get() &&
-                    (frame.type != MIC_AUDIO || capture.get())) {
+                    (!isMicAudio(frame.type) || capture.get())) {
                     output.frame(frame.type, frame.pcm)
                 }
             }
@@ -212,7 +276,7 @@ internal class RadioLink(
                 while (!capture.get() && !closed.get()) wakeMic.wait()
             }
             if (closed.get()) return
-            var failure: RuntimeException? = null
+            var failure: Exception? = null
             for (attempt in sources.indices) {
                 if (!capture.get() || closed.get()) break
                 val index = (preferred + attempt) % sources.size
@@ -221,13 +285,13 @@ internal class RadioLink(
                     preferred = index
                     failure = null
                     break
-                } catch (error: RuntimeException) {
+                } catch (error: Exception) {
                     Log.w("ICRadioMic", "No se pudo mantener AudioRecord con la fuente ${sources[index]}", error)
                     failure = error
                 }
             }
             if (failure != null && !closed.get() && capture.getAndSet(false)) {
-                outgoing.removeIf { it.type == MIC_AUDIO }
+                outgoing.removeIf { isMicAudio(it.type) }
                 ptt(CANCEL)
                 onMicFailure()
             }
@@ -244,7 +308,9 @@ internal class RadioLink(
             source, SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, BLOCK_BYTES * 3)
         )
+        var encoder: OpusFrames? = null
         try {
+            if (opus) encoder = OpusFrames.open(true)
             check(recorder.state == AudioRecord.STATE_INITIALIZED)
             audio.getDevices(AudioManager.GET_DEVICES_INPUTS)
                 .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
@@ -266,15 +332,24 @@ internal class RadioLink(
                 filled += size
                 if (filled == block.size) {
                     if (capture.get() && interactive.get() && outgoing.size < 3) {
-                        outgoing.offer(Frame(MIC_AUDIO, block.copyOf()))
+                        if (encoder != null) {
+                            encoder.process(block) { encoded ->
+                                if (encoded.size <= 1275 && outgoing.size < 3) outgoing.offer(Frame(MIC_OPUS, encoded))
+                            }
+                        } else {
+                            outgoing.offer(Frame(MIC_AUDIO, block.copyOf()))
+                        }
                     }
                     filled = 0
                 }
             }
         } finally {
+            encoder?.close()
             recorder.release()
         }
     }
+
+    private fun isMicAudio(type: Int) = type == MIC_AUDIO || type == MIC_OPUS
 
     private fun openSpeaker(): AudioTrack {
         val minimum = AudioTrack.getMinBufferSize(
@@ -320,6 +395,9 @@ internal class RadioLink(
         private const val MIC_AUDIO = 6
         private const val RADIO_AUDIO = 7
         private const val STATUS = 8
+        private const val AUDIO_CODEC = 9
+        private const val MIC_OPUS = 10
+        private const val RADIO_OPUS = 11
         private const val MAX_PCM = 4096
         private const val SAMPLE_RATE = 48000
         private const val BLOCK_BYTES = SAMPLE_RATE / 50 * 2

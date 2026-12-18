@@ -41,6 +41,11 @@ The DXCC entity-to-country-code mapping comes from
 [Apache License 2.0](internal/dxcluster/data/dxcc-LICENSE.txt).
 Flag PNGs come from [Flagpedia](https://flagpedia.net/download/api).
 
+## Opus
+
+The optional Windows audio codec uses [Xiph.Org libopus 1.6.1](https://opus-codec.org/downloads/).
+The [BSD license](THIRD_PARTY_LICENSES/opus/COPYING) is included.
+
 ## QR pairing
 
 The Windows QR encoder uses [go-qrcode](https://github.com/skip2/go-qrcode).
