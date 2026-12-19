@@ -549,7 +549,7 @@ func main() {
 	updateContext, cancelUpdate := context.WithCancel(context.Background())
 	defer cancelUpdate()
 	a.updates.ctx = updateContext
-	a.updates.startCheck()
+	a.updates.startCheck(true)
 	for !rl.WindowShouldClose() && !a.updates.restart {
 		mouse := virtualMouse()
 		a.pollUSBDial()
@@ -567,6 +567,7 @@ func main() {
 		drawConsoleChassis()
 		a.draw(mouse)
 		a.drawModulationSetup(mouse)
+		a.drawStartupUpdateNotice(mouse)
 		rl.EndMode2D()
 		rl.EndDrawing()
 	}
@@ -790,7 +791,7 @@ func (a *app) setTX(enabled bool) bool {
 }
 
 func (a *app) setLocalTX(enabled bool) bool {
-	if enabled && a.radio.modulation.visible {
+	if enabled && (a.radio.modulation.visible || a.updates.noticeOpen) {
 		return false
 	}
 	if !a.ptt.Connected() {
@@ -899,6 +900,9 @@ func (a *app) update(mouse rl.Vector2) {
 	}
 	a.updateSignalCompletion(now)
 	if a.updateModulationSetup(mouse) {
+		return
+	}
+	if a.updateStartupNotice(mouse) {
 		return
 	}
 	if a.updateVFOEqualize(mouse, state) {

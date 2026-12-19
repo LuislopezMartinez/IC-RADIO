@@ -41,7 +41,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 		a.releaseRemoteTX()
 		return true
 	}
-	if a.radio.modulation.visible {
+	if a.radio.modulation.visible || a.updates.noticeOpen {
 		return false
 	}
 	if tx.active.Load() {
