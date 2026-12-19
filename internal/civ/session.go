@@ -391,9 +391,10 @@ func (s *Session) run(port Port) {
 					readback = commandReadback(request)
 				}
 			case request := <-s.exchange:
-				modWrite := len(request.data) > 4 && ModulationCommand(request.data, false)
+				_, classicWrite := BackupCommand(0x94, request.data)
+				_, mk2Write := BackupCommand(0xb6, request.data)
 				if request.ctx.Err() == nil && !state.PowerPending && !s.swrMeter.Load() &&
-					(!modWrite || live && state.TXKnown && !state.TX && !state.PoweredOff &&
+					(!(classicWrite || mk2Write) || live && state.TXKnown && !state.TX && !state.PoweredOff &&
 						state.Tuner != 2 && now.Sub(state.TXAt) < time.Second) {
 					cmd, bridge = request.data, request
 				}

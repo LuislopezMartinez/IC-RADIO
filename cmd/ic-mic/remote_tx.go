@@ -7,21 +7,56 @@ import (
 	"time"
 
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/icomlan"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/mobile"
 )
 
 type remoteTX struct {
-	cancel      context.CancelFunc
-	done        chan error
-	stopMic     func()
-	blocks      chan []byte
-	active      atomic.Bool
-	monitor     atomic.Pointer[audioio.PlaybackMonitor]
-	stopPreview func()
-	ending      atomic.Bool
-	meter       remoteAudioMeter
-	android     *mobile.Peer
-	androidPTT  bool
+	cancel         context.CancelFunc
+	done           chan error
+	stopMic        func()
+	blocks         chan []byte
+	active         atomic.Bool
+	monitor        atomic.Pointer[audioio.PlaybackMonitor]
+	stopPreview    func()
+	ending         atomic.Bool
+	meter          remoteAudioMeter
+	android        *mobile.Peer
+	androidPTT     bool
+	releasePending bool
+}
+
+type remotePTTPhase uint8
+
+const (
+	remotePTTUnknown remotePTTPhase = iota
+	remotePTTRX
+	remotePTTStarting
+	remotePTTTX
+	remotePTTReleasing
+)
+
+func remotePTTStatus(ip icomlan.State, active, releasePending bool) remotePTTPhase {
+	switch {
+	case !ip.Ready:
+		return remotePTTUnknown
+	case releasePending && active || ip.TXReleasing:
+		return remotePTTReleasing
+	case ip.TXKnown && ip.TX:
+		return remotePTTTX
+	case active:
+		return remotePTTStarting
+	case ip.TXKnown:
+		return remotePTTRX
+	default:
+		return remotePTTUnknown
+	}
+}
+
+func (a *app) remotePTTPhase(ip icomlan.State) remotePTTPhase {
+	state, _ := a.radio.snapshot()
+	ip.TXKnown = ip.TXKnown && state.TXKnown
+	return remotePTTStatus(ip, a.radio.txAudio.active.Load(), a.radio.txAudio.releasePending)
 }
 
 func (a *app) transmitting() bool {
@@ -41,7 +76,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 		a.releaseRemoteTX()
 		return true
 	}
-	if a.radio.modulation.visible || a.updates.noticeOpen {
+	if a.radio.modulation.visible || a.updates.noticeOpen || a.radio.backup.done != nil {
 		return false
 	}
 	if tx.active.Load() {
@@ -120,6 +155,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 		return false
 	}
 	tx.cancel, tx.done, tx.stopMic = cancel, make(chan error, 1), stopMic
+	tx.releasePending = false
 	tx.android = phone
 	tx.blocks = blocks
 	a.txSince = time.Now()
@@ -140,18 +176,21 @@ func (a *app) setRemoteTX(enabled bool) bool {
 		}
 		done <- transmit(ctx, blocks)
 	}(tx.done)
-	a.message = "PTT remoto solicitado"
+	a.message = ""
+	if a.radio.remoteIP == nil {
+		a.message = "PTT remoto solicitado"
+	}
 	return true
 }
 
 func (a *app) releaseRemoteTX() {
 	tx := &a.radio.txAudio
-	if !tx.active.Load() || tx.ending.Load() {
+	if !tx.active.Load() || tx.ending.Load() || tx.releasePending {
 		return
 	}
 	if a.radio.remoteIP != nil {
+		tx.releasePending = true
 		tx.cancel()
-		a.message = "Esperando confirmación de RX de la MK2"
 		return
 	}
 	end := a.settings.Signaling.End
@@ -285,6 +324,7 @@ func (a *app) stopRemoteTX() {
 	}
 	tx.cancel, tx.done, tx.stopMic = nil, nil, nil
 	tx.android, tx.androidPTT = nil, false
+	tx.releasePending = false
 	tx.blocks = nil
 	tx.active.Store(false)
 	tx.ending.Store(false)
@@ -293,6 +333,9 @@ func (a *app) stopRemoteTX() {
 	a.txSignal.cancelFade()
 	a.txSignal.enabled.Store(false)
 	a.message = "PTT remoto liberado"
+	if a.radio.remoteIP != nil && a.radio.remoteIP.Snapshot().TX {
+		a.message = "Esperando confirmación de RX"
+	}
 	a.resumeRemoteMicPreview()
 }
 

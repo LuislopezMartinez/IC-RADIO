@@ -40,6 +40,9 @@ func (a *app) remoteIPModulationStatus(state civ.State, ip icomlan.State) string
 		return warning
 	}
 	now := time.Now()
+	if state.TXSince.IsZero() || now.Sub(state.TXSince) < 500*time.Millisecond {
+		return ""
+	}
 	if now.Sub(ip.TXAudioAt) >= 500*time.Millisecond {
 		return "TX confirmado · esperando audio por Ethernet"
 	}
@@ -47,7 +50,7 @@ func (a *app) remoteIPModulationStatus(state civ.State, ip icomlan.State) string
 	if at.Before(state.TXSince) || now.Sub(at) >= 1500*time.Millisecond {
 		return "Audio enviado por Ethernet · sin lectura de Po de la emisora"
 	}
-	if state.Meters[0x11] == 0 {
+	if state.Meters[0x11] == 0 && a.radio.txAudio.meter.snapshot().OutputRMSDBFS > -50 {
 		return "Audio enviado por Ethernet · la emisora mide Po 0 %"
 	}
 	return ""
@@ -108,7 +111,7 @@ type txMeterDisplay struct {
 	since, drawnAt time.Time
 }
 
-func (d *txMeterDisplay) update(readings [6]txReading, since, now time.Time) [6]txReading {
+func (d *txMeterDisplay) update(readings [6]txReading, since, now time.Time, remoteIP bool) [6]txReading {
 	if d.since != since || now.Sub(d.drawnAt) > time.Second {
 		*d = txMeterDisplay{since: since, drawnAt: now}
 	}
@@ -125,6 +128,12 @@ func (d *txMeterDisplay) update(readings [6]txReading, since, now time.Time) [6]
 			seconds = .09
 			if target < d.position[i] {
 				seconds = .38
+			}
+			if remoteIP {
+				seconds = .14
+				if target < d.position[i] {
+					seconds = .60
+				}
 			}
 		}
 		gain := -math.Expm1(-elapsed / seconds)

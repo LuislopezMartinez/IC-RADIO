@@ -29,6 +29,7 @@ type State struct {
 	ModeKnown, DataMode, ChangingMode bool
 	Connecting, Ready, Tuning         bool
 	TXKnown, TX, AudioReady           bool
+	TXReleasing                       bool
 	PowerPending, Standby             bool
 	USBBridge, BridgeSWR, BridgePower bool
 	OpusAudio                         bool
@@ -58,7 +59,7 @@ func Connect(cfg Config) *Client {
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &Client{cancel: cancel, done: make(chan struct{}), tune: make(chan int64, 1),
 		mode: make(chan byte, 1), audio: make(chan []float32, 4), tx: make(chan txRequest),
-		txPCM: make(chan txPCMBlock), state: State{Connecting: true}, commands: make(chan []byte, 4), standby: make(chan struct{}, 1), sweeps: make(chan sweepRequest)}
+		txPCM: make(chan txPCMBlock, 2), state: State{Connecting: true}, commands: make(chan []byte, 4), standby: make(chan struct{}, 1), sweeps: make(chan sweepRequest)}
 	c.modulation = make(chan modulationRequest)
 	c.controls = civ.NewNetworkControls(cfg.Address, c.queueControl)
 	go func() {
@@ -380,6 +381,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			decimator = txDecimator{}
 			c.mu.Lock()
 			c.state.TXAudioAt = time.Time{}
+			c.state.TXReleasing = false
 			c.mu.Unlock()
 			txDeadline = time.Now().Add(700 * time.Millisecond)
 			if err := stream.setPTT(1); err != nil {
@@ -399,10 +401,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 				if len(pcm) == 0 {
 					continue
 				}
-				select {
-				case c.txPCM <- txPCMBlock{pcm: pcm, transmission: tx.done}:
-				default:
-				}
+				c.queueTXAudio(txPCMBlock{pcm: pcm, transmission: tx.done, ctx: tx.ctx})
 			}
 		case now := <-txTick.C:
 			if !standbyDeadline.IsZero() {
@@ -422,6 +421,9 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 					txDeadline, txRetry = now.Add(2*time.Second), now
 				}
 				if releasing && !now.Before(txRetry) {
+					c.mu.Lock()
+					c.state.TXReleasing = true
+					c.mu.Unlock()
 					if err := stream.setPTT(0); err != nil {
 						return err
 					}
@@ -582,7 +584,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			replyAt := time.Now()
 			if pendingMod.reply != nil &&
 				(len(reply) > len(pendingMod.data) && bytes.HasPrefix(reply, pendingMod.data) ||
-					len(reply) == 1 && (reply[0] == 0xfa || reply[0] == 0xfb && len(pendingMod.data) > 4)) {
+					len(reply) == 1 && (reply[0] == 0xfa || reply[0] == 0xfb && pendingMod.write)) {
 				pendingMod.reply <- append([]byte(nil), reply...)
 				pendingMod = modulationRequest{}
 				if len(reply) == 1 {
@@ -637,6 +639,9 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 				on := reply[2] == 1
 				c.mu.Lock()
 				c.state.TXKnown, c.state.TX = true, on
+				if !on && releasing && releaseSent {
+					c.state.TXReleasing = false
+				}
 				c.mu.Unlock()
 				if tx.done != nil {
 					switch {

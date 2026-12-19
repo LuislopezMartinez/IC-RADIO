@@ -30,6 +30,22 @@ func decodeRXAudio(packet []byte) []float32 {
 type txPCMBlock struct {
 	pcm          []byte
 	transmission chan error
+	ctx          context.Context
+}
+
+// Keep at most two frames queued. A slow audio socket should lose the oldest
+// audio rather than either delaying CI-V or playing a backlog after PTT.
+func (c *Client) queueTXAudio(block txPCMBlock) {
+	select {
+	case c.txPCM <- block:
+		return
+	default:
+	}
+	select {
+	case <-c.txPCM:
+	default:
+	}
+	c.txPCM <- block
 }
 
 func (c *Client) receiveAudio(ctx context.Context, link *udpLink, sampleRate uint32, opus *audioopus.Codec) {
@@ -60,6 +76,9 @@ func (c *Client) receiveAudio(ctx context.Context, link *udpLink, sampleRate uin
 		case <-ctx.Done():
 			return
 		case block := <-c.txPCM:
+			if block.ctx.Err() != nil {
+				continue
+			}
 			var err error
 			sent := false
 			if opus != nil {

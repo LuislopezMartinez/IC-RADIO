@@ -67,6 +67,9 @@ func (r *bridgeTestRadio) Exchange(_ context.Context, data []byte) ([]byte, erro
 				}
 				return append(data[:4:4], r.modSource), nil
 			}
+			if data[1] == 0 && len(data) == 4 && data[2] == 0 {
+				return append(data[:4:4], 0xff), nil
+			}
 		}
 	case 0x26:
 		return []byte{0x26, 0, r.mode, 0, 1}, nil
@@ -174,6 +177,10 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool) {
 		}
 		if err := civ.ApplyModulation(modCtx, c.ModulationExchange, false, changes); err != nil {
 			t.Fatal(err)
+		}
+		memory, err := c.BackupExchange(modCtx, []byte{0x1a, 0, 0, 1})
+		if err != nil || len(memory) != 5 || memory[4] != 0xff {
+			t.Fatalf("memory backup through bridge: % X, %v", memory, err)
 		}
 	}
 	if c.Snapshot().OpusAudio != useOpus {

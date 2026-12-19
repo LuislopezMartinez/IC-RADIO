@@ -14,6 +14,7 @@ type modulationRequest struct {
 	ctx   context.Context
 	data  []byte
 	reply chan []byte
+	write bool
 }
 
 func (c *Client) ModulationExchange(ctx context.Context, data []byte) ([]byte, error) {
@@ -21,9 +22,25 @@ func (c *Client) ModulationExchange(ctx context.Context, data []byte) ([]byte, e
 		!bytes.Equal(data, []byte{0x0f}) && !(len(data) == 2 && data[0] == 0x26 && data[1] <= 1) {
 		return nil, errors.New("orden de modulación no disponible")
 	}
+	return c.settingExchange(ctx, data, len(data) > 4)
+}
+
+func (c *Client) BackupExchange(ctx context.Context, data []byte) ([]byte, error) {
+	model := byte(0xb6)
+	if c.Snapshot().USBBridge {
+		model = 0x94
+	}
+	allowed, write := civ.BackupCommand(model, data)
+	if !allowed && !bytes.Equal(data, []byte{0x19, 0}) {
+		return nil, errors.New("ajuste fuera del catálogo de copias")
+	}
+	return c.settingExchange(ctx, data, write)
+}
+
+func (c *Client) settingExchange(ctx context.Context, data []byte, write bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	request := modulationRequest{ctx, data, make(chan []byte, 1)}
+	request := modulationRequest{ctx, data, make(chan []byte, 1), write}
 	select {
 	case c.modulation <- request:
 	case <-ctx.Done():

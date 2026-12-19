@@ -86,6 +86,9 @@ func (a *app) drawOutputControls(state civ.State, online bool) {
 	drawText("RF POWER", 575, 798, 22, color.text)
 	value, level, shade := "-- W", state.PowerSetting, color.muted
 	hasPower := online && now.Sub(state.PowerAt) < 4*time.Second
+	if a.settings.connection() == connectionRemoteIP && online && state.TX && !state.PowerAt.IsZero() {
+		hasPower = true
+	}
 	if control.dragging {
 		level, shade = control.preview, color.amber
 	} else if hasPower {

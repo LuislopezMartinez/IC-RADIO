@@ -58,6 +58,9 @@ func (s *Server) sendCIV(session *bridgeSession, data []byte) {
 }
 
 func bridgeWrite(cmd []byte) bool {
+	if _, write := civ.BackupCommand(0x94, cmd); write {
+		return true
+	}
 	if len(cmd) > 4 && civ.ModulationCommand(cmd, true) {
 		return true
 	}
@@ -68,6 +71,9 @@ func bridgeWrite(cmd []byte) bool {
 
 // Keep the bridge limited to the commands exposed by the IC-RADIO client.
 func bridgeSupported(cmd []byte) bool {
+	if allowed, _ := civ.BackupCommand(0x94, cmd); allowed {
+		return true
+	}
 	n := len(cmd)
 	switch cmd[0] {
 	case 3, 4:
@@ -193,7 +199,8 @@ func (s *Server) localCIV(session *bridgeSession, cmd []byte) []byte {
 		return []byte{0xfa}
 	case bridgeWrite(cmd):
 		state := s.cfg.Radio.Snapshot()
-		if civ.ModulationCommand(cmd, true) &&
+		_, backupWrite := civ.BackupCommand(0x94, cmd)
+		if (backupWrite || civ.ModulationCommand(cmd, true)) &&
 			(!state.TXKnown || time.Since(state.TXAt) >= time.Second || state.PoweredOff ||
 				state.Tuner == 2 || !session.txStarted.IsZero()) {
 			return []byte{0xfa}

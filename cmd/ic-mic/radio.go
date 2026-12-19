@@ -37,6 +37,7 @@ var radioMeters = [...]struct {
 }{{"S / Po", 0}, {"S", 2}, {"Po", 0x11}, {"SWR", 0x12}, {"ALC", 0x13}, {"COMP", 0x14}, {"Vd", 0x15}, {"Id", 0x16}}
 
 type radioPanel struct {
+	backup                                radioBackupPanel
 	modulation                            modulationSetup
 	txMeters                              txMeterDisplay
 	txSpectrum                            txSpectrumTrace
@@ -496,6 +497,11 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 			a.updateSoftwarePanel(mouse)
 		case configMobile:
 			a.updateMobileConfig(mouse)
+		case configBackup:
+			a.updateRadioBackupPanel(mouse)
+			if r.backup.done != nil {
+				return
+			}
 		}
 	}
 	if a.updateConnectionMode(mouse) {
@@ -564,10 +570,11 @@ const (
 	configSignal
 	configUpdates
 	configMobile
+	configBackup
 	configSelectorY = 331
 )
 
-var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES", "MICRÓFONO ANDROID"}
+var configPanelLabels = [...]string{"MANDO USB", "AJUSTES PTT", "SONIC SEQUENCER", "ACTUALIZACIONES", "MICRÓFONO ANDROID", "COPIA EMISORA"}
 var configContentRect = rl.NewRectangle(36, 402, 1528, 473)
 
 var (
@@ -581,7 +588,7 @@ var (
 )
 
 func configSelector(index int) rl.Rectangle {
-	return configControl(50+219*float32(index), configSelectorY)
+	return configControl(50+211*float32(index), configSelectorY)
 }
 
 func (a *app) configPanelEnabled(panel configPanel) bool {
@@ -637,9 +644,6 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 		rect := configSelector(index)
 		enabled := a.configPanelEnabled(panel)
 		drawConfigButton(rect, label, a.configPanel == panel, enabled && !a.radio.editing && a.radio.remoteEdit == 0, false)
-		if !enabled && rl.CheckCollisionPointRec(mouse, rect) {
-			drawConsoleText(semiboldFont, "Solo en modo local", rl.NewRectangle(1145, configSelectorY, 170, 44), 15, configMuted)
-		}
 	}
 	onTop := "FIJAR VENTANA"
 	if a.settings.AlwaysOnTop {
@@ -655,6 +659,8 @@ func (a *app) drawRadioConfig(mouse rl.Vector2) {
 		a.updates.draw(a.updateReady())
 	case configMobile:
 		a.drawMobileConfig()
+	case configBackup:
+		a.drawRadioBackupPanel()
 	default:
 		a.drawUSBDialConfig()
 	}
@@ -973,6 +979,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 		status, shade = "RX", color.green
 	}
 	transmitting := online && state.TX || !direct && a.transmitting()
+	if direct && !state.TXKnown {
+		transmitting = false
+	}
 	if transmitting {
 		status, shade = "TX", color.red
 	}
@@ -1029,10 +1038,18 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
 	drawAccentControl(stepRect(), fmt.Sprintf("%d Hz", step), color.amber, r.digitStep != 0)
 	r.drawSplitTuning(state, online, transmitting, mouse)
-	a.drawRadioMeter(state, online)
+	var powerReading *txReading
+	var readings [6]txReading
 	if transmitting {
 		now := time.Now()
-		readings := r.txMeters.update(txReadings(state, online, now), state.TXSince, now)
+		readings = r.txMeters.update(txReadings(state, online, now), state.TXSince, now, direct)
+		if direct {
+			powerReading = &readings[0]
+		}
+	}
+	a.drawRadioMeter(state, online, powerReading)
+	if transmitting {
+		now := time.Now()
 		r.drawRFControls(state, online)
 		a.drawBandButton(state, online)
 		noise := r.noiseThreshold
@@ -1073,7 +1090,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	}
 	drawConsolePanel(rl.NewRectangle(7, 770, 1586, 123), consoleEdge)
 	startedAt := state.TXSince
-	if a.transmitting() {
+	if a.transmitting() && !direct {
 		startedAt = a.txSince
 	}
 	a.drawConsolePTT(mouse, transmitting, startedAt)
@@ -1086,11 +1103,20 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	msg := a.message
 	if direct {
 		ip := a.remoteIPState()
-		if ip.Message != "" {
+		phase := a.remotePTTPhase(ip)
+		switch {
+		case ip.Message != "":
 			msg = ip.Message
-		} else if detail := a.remoteIPModulationStatus(state, ip); detail != "" {
-			msg = detail
-		} else if msg == "" {
+		case phase == remotePTTReleasing:
+			msg = "Esperando confirmación de RX de la emisora"
+		case phase == remotePTTStarting:
+			msg = "Esperando confirmación de TX de la emisora"
+		case phase == remotePTTTX:
+			msg = "TX confirmado por la emisora"
+			if detail := a.remoteIPModulationStatus(state, ip); detail != "" {
+				msg = detail
+			}
+		case msg == "":
 			msg = a.remoteIPMessage(ip)
 		}
 	}
@@ -1107,7 +1133,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	}
 }
 
-func (a *app) drawRadioMeter(state civ.State, online bool) {
+func (a *app) drawRadioMeter(state civ.State, online bool, powerReading *txReading) {
 	meter := radioMeters[a.radio.meter]
 	code := meter.code
 	if code == 0 {
@@ -1120,16 +1146,26 @@ func (a *app) drawRadioMeter(state civ.State, online bool) {
 	if meter.code == 0 && state.TX {
 		label = "Po"
 	}
-	drawConsoleText(semiboldFont, label, rl.NewRectangle(1043, 134, 87, 37), 22, color.text)
 	const x, y, width, segments = 1140, 136, 417, 32
 	valid := online && time.Since(state.MeterAt[code]) < time.Second
 	level := 0.0
+	labelInk := color.text
 	if valid {
 		level = float64(state.Meters[code]) / 255
 		if code == 0x11 {
 			level = txPowerPercent(state.Meters[code]) / 100
 		}
 	}
+	if code == 0x11 && a.settings.connection() == connectionRemoteIP {
+		valid, level = false, 0
+		if powerReading != nil {
+			valid, level = powerReading.available, powerReading.fraction()
+		}
+		if !valid {
+			label, labelInk = "Po --", color.muted
+		}
+	}
+	drawConsoleText(semiboldFont, label, rl.NewRectangle(1043, 134, 87, 37), 22, labelInk)
 	for i := 0; i < segments; i++ {
 		shade := color.signal
 		position := float64(i+1) / segments

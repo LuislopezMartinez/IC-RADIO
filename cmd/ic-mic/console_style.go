@@ -226,7 +226,11 @@ func (a *app) drawConsolePTT(mouse rl.Vector2, transmitting bool, startedAt time
 		shortcut = "ESPACIO"
 	}
 	hint += " · " + shortcut
-	if a.settings.isRemote() && a.radio.remote == nil {
+	direct := a.settings.connection() == connectionRemoteIP
+	ip := a.remoteIPState()
+	if direct && !ip.Ready {
+		hint = "CONECTA EN REMOTE-IP"
+	} else if !direct && a.settings.isRemote() && a.radio.remote == nil {
 		hint = "CONECTA AL SERVIDOR EN CFG"
 	} else if !a.settings.isRemote() && !a.ptt.Connected() {
 		hint = "CONECTA EL PTT EN CFG"
@@ -236,6 +240,18 @@ func (a *app) drawConsolePTT(mouse rl.Vector2, transmitting bool, startedAt time
 		label, hint = "TX", ""
 		if !startedAt.IsZero() {
 			hint = time.Since(startedAt).Truncate(time.Second).String()
+		}
+	}
+	if direct {
+		switch a.remotePTTPhase(ip) {
+		case remotePTTStarting:
+			accent, fill, hint = color.amber, rl.NewColor(57, 38, 17, 255), "PREPARANDO TX"
+		case remotePTTReleasing:
+			accent, fill, hint = color.amber, rl.NewColor(57, 38, 17, 255), "VOLVIENDO A RX"
+		case remotePTTUnknown:
+			if ip.Ready {
+				hint = "ESTADO CI-V PENDIENTE"
+			}
 		}
 	}
 	if rl.CheckCollisionPointRec(mouse, r) {

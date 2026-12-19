@@ -550,6 +550,10 @@ func main() {
 	defer cancelUpdate()
 	a.updates.ctx = updateContext
 	a.updates.startCheck(true)
+	remoteIPEscape := a.settings.connection() == connectionRemoteIP
+	if remoteIPEscape {
+		rl.SetExitKey(rl.KeyNull)
+	}
 	for !rl.WindowShouldClose() && !a.updates.restart {
 		mouse := virtualMouse()
 		a.pollUSBDial()
@@ -557,6 +561,14 @@ func main() {
 		if !a.updateSoftware() {
 			a.update(mouse)
 			a.updateBackgroundUSBDial(time.Now(), rl.IsWindowFocused() && !rl.IsWindowMinimized())
+		}
+		if direct := a.settings.connection() == connectionRemoteIP; direct != remoteIPEscape {
+			remoteIPEscape = direct
+			exitKey := int32(rl.KeyEscape)
+			if direct {
+				exitKey = rl.KeyNull
+			}
+			rl.SetExitKey(exitKey)
 		}
 		a.usbDial.input.setVolumeBlock(a.radio.page == pageOperation && a.settings.USBDial.BlockVolume && !a.settings.USBDial.WinUSB && rl.IsWindowFocused())
 		rl.BeginDrawing()
@@ -791,7 +803,7 @@ func (a *app) setTX(enabled bool) bool {
 }
 
 func (a *app) setLocalTX(enabled bool) bool {
-	if enabled && (a.radio.modulation.visible || a.updates.noticeOpen) {
+	if enabled && (a.radio.modulation.visible || a.updates.noticeOpen || a.radio.backup.done != nil) {
 		return false
 	}
 	if !a.ptt.Connected() {
@@ -899,6 +911,9 @@ func (a *app) update(mouse rl.Vector2) {
 		}
 	}
 	a.updateSignalCompletion(now)
+	if a.pollRadioBackup() {
+		return
+	}
 	if a.updateModulationSetup(mouse) {
 		return
 	}
@@ -909,8 +924,12 @@ func (a *app) update(mouse rl.Vector2) {
 		return
 	}
 	if a.radio.txAudio.active.Load() && !rl.IsWindowFocused() {
-		a.stopRemoteTX()
-		a.message = "PTT remoto liberado al perder el foco de la ventana"
+		if a.radio.remoteIP != nil {
+			a.releaseRemoteTX()
+		} else {
+			a.stopRemoteTX()
+			a.message = "PTT remoto liberado al perder el foco de la ventana"
+		}
 	}
 	if a.updateSWR(mouse) {
 		return
@@ -932,7 +951,10 @@ func (a *app) update(mouse rl.Vector2) {
 	}
 	if rl.IsKeyPressed(rl.KeyEscape) {
 		stopped := true
-		if a.radio.txAudio.active.Load() {
+		if a.radio.txAudio.active.Load() && a.radio.remoteIP != nil {
+			a.releaseRemoteTX()
+			stopped = false
+		} else if a.radio.txAudio.active.Load() {
 			a.stopRemoteTX()
 		} else if a.mobile.owner != nil || a.ptt.TX() {
 			stopped = a.finishLocalPTT()
