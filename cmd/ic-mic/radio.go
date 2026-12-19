@@ -37,6 +37,7 @@ var radioMeters = [...]struct {
 }{{"S / Po", 0}, {"S", 2}, {"Po", 0x11}, {"SWR", 0x12}, {"ALC", 0x13}, {"COMP", 0x14}, {"Vd", 0x15}, {"Id", 0x16}}
 
 type radioPanel struct {
+	modulation                            modulationSetup
 	txMeters                              txMeterDisplay
 	txSpectrum                            txSpectrumTrace
 	initialVFOPending                     bool

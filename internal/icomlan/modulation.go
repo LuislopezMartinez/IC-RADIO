@@ -1,6 +1,45 @@
 package icomlan
 
-import "fmt"
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+)
+
+type modulationRequest struct {
+	ctx   context.Context
+	data  []byte
+	reply chan []byte
+}
+
+func (c *Client) ModulationExchange(ctx context.Context, data []byte) ([]byte, error) {
+	if !civ.ModulationCommand(data, false) && !bytes.Equal(data, []byte{0x19, 0}) &&
+		!bytes.Equal(data, []byte{0x0f}) && !(len(data) == 2 && data[0] == 0x26 && data[1] <= 1) {
+		return nil, errors.New("orden de modulación no disponible")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	request := modulationRequest{ctx, data, make(chan []byte, 1)}
+	select {
+	case c.modulation <- request:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.done:
+		return nil, errors.New("enlace Remote-IP cerrado")
+	}
+	select {
+	case reply := <-request.reply:
+		return reply, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-c.done:
+		return nil, errors.New("enlace Remote-IP cerrado")
+	}
+}
 
 type modulationSettings struct {
 	source      [2]byte

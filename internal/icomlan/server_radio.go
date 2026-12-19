@@ -58,6 +58,9 @@ func (s *Server) sendCIV(session *bridgeSession, data []byte) {
 }
 
 func bridgeWrite(cmd []byte) bool {
+	if len(cmd) > 4 && civ.ModulationCommand(cmd, true) {
+		return true
+	}
 	readback := civ.NetworkReadback(cmd)
 	return len(readback) != 0 && !bytes.Equal(readback, cmd) ||
 		len(cmd) == 2 && cmd[0] == 0x18
@@ -97,8 +100,10 @@ func bridgeSupported(cmd []byte) bool {
 		}
 	case 0x18:
 		return n == 2 && cmd[1] == 1
+	case 0x19:
+		return n == 2 && cmd[1] == 0
 	case 0x1a:
-		return n >= 2 && (cmd[1] == 1 && n == 4 || cmd[1] == 3 && (n == 2 || n == 3))
+		return civ.ModulationCommand(cmd, true) || n >= 2 && (cmd[1] == 1 && n == 4 || cmd[1] == 3 && (n == 2 || n == 3))
 	case 0x1c:
 		return n == 2 && cmd[1] <= 1 || n == 3 && cmd[1] == 1 && cmd[2] <= 2
 	case 0x21:
@@ -106,7 +111,7 @@ func bridgeSupported(cmd []byte) bool {
 	case 0x25:
 		return (n == 2 || n == 7) && cmd[1] == 1
 	case 0x26:
-		return (n == 2 || n == 5) && cmd[1] == 0
+		return n == 2 && cmd[1] <= 1 || n == 5 && cmd[1] == 0
 	case 0x27:
 		if n >= 2 {
 			switch cmd[1] {
@@ -188,6 +193,11 @@ func (s *Server) localCIV(session *bridgeSession, cmd []byte) []byte {
 		return []byte{0xfa}
 	case bridgeWrite(cmd):
 		state := s.cfg.Radio.Snapshot()
+		if civ.ModulationCommand(cmd, true) &&
+			(!state.TXKnown || time.Since(state.TXAt) >= time.Second || state.PoweredOff ||
+				state.Tuner == 2 || !session.txStarted.IsZero()) {
+			return []byte{0xfa}
+		}
 		if state.TX && cmd[0] != 0x27 || state.PowerPending {
 			return []byte{0xfa}
 		}

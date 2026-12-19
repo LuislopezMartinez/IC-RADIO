@@ -421,7 +421,7 @@ func (a *app) updateBackgroundUSBDial(now time.Time, foreground bool) {
 	d := &a.usbDial
 	s := a.settings.USBDial
 	r := &a.radio
-	if foreground || !s.backgroundTuningEnabled() || !d.winUSBStatus.connected ||
+	if foreground || a.radio.modulation.visible || !s.backgroundTuningEnabled() || !d.winUSBStatus.connected ||
 		d.learning != 0 || a.transmitting() || r.swr.cancel != nil {
 		d.backgroundWheel = wheelTuning{}
 		return

@@ -21,6 +21,7 @@ type bridgeTestRadio struct {
 	mode      byte
 	tx        bool
 	off       bool
+	modSource byte
 }
 
 func (r *bridgeTestRadio) SetRadioPower(on bool) bool {
@@ -50,6 +51,23 @@ func (r *bridgeTestRadio) Exchange(_ context.Context, data []byte) ([]byte, erro
 	case 6:
 		r.mode = data[1]
 		return []byte{0xfb}, nil
+	case 0x0f:
+		return []byte{0x0f, 0}, nil
+	case 0x19:
+		return []byte{0x19, 0, 0x94}, nil
+	case 0x1a:
+		if len(data) >= 4 {
+			switch data[3] {
+			case 0x65:
+				return append(data[:4:4], 1, 0x28), nil
+			case 0x66:
+				if len(data) == 5 {
+					r.modSource = data[4]
+					return []byte{0xfb}, nil
+				}
+				return append(data[:4:4], r.modSource), nil
+			}
+		}
 	case 0x26:
 		return []byte{0x26, 0, r.mode, 0, 1}, nil
 	case 0x15:
@@ -147,6 +165,17 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool) {
 		t.Fatal("mode rejected")
 	}
 	awaitTestState(t, c, nil, func(s State) bool { return s.Mode == 0 && !s.ChangingMode })
+	if !useOpus {
+		modCtx, cancel := context.WithTimeout(serverCtx, 15*time.Second)
+		defer cancel()
+		changes, err := civ.ReadModulation(modCtx, c.ModulationExchange, false)
+		if err != nil || len(changes) != 1 || changes[0].Before != "MIC" || changes[0].After != "USB" {
+			t.Fatalf("USB modulation setup: %+v, %v", changes, err)
+		}
+		if err := civ.ApplyModulation(modCtx, c.ModulationExchange, false, changes); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if c.Snapshot().OpusAudio != useOpus {
 		t.Fatal("unexpected negotiated codec")
 	}

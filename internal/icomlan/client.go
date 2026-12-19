@@ -1,6 +1,7 @@
 package icomlan
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -37,19 +38,20 @@ type State struct {
 }
 
 type Client struct {
-	cancel   context.CancelFunc
-	done     chan struct{}
-	tune     chan int64
-	mode     chan byte
-	audio    chan []float32
-	tx       chan txRequest
-	txPCM    chan txPCMBlock
-	mu       sync.Mutex
-	state    State
-	controls *civ.NetworkControls
-	commands chan []byte
-	standby  chan struct{}
-	sweeps   chan sweepRequest
+	cancel     context.CancelFunc
+	done       chan struct{}
+	tune       chan int64
+	mode       chan byte
+	audio      chan []float32
+	tx         chan txRequest
+	txPCM      chan txPCMBlock
+	mu         sync.Mutex
+	state      State
+	controls   *civ.NetworkControls
+	commands   chan []byte
+	modulation chan modulationRequest
+	standby    chan struct{}
+	sweeps     chan sweepRequest
 }
 
 func Connect(cfg Config) *Client {
@@ -57,6 +59,7 @@ func Connect(cfg Config) *Client {
 	c := &Client{cancel: cancel, done: make(chan struct{}), tune: make(chan int64, 1),
 		mode: make(chan byte, 1), audio: make(chan []float32, 4), tx: make(chan txRequest),
 		txPCM: make(chan txPCMBlock), state: State{Connecting: true}, commands: make(chan []byte, 4), standby: make(chan struct{}, 1), sweeps: make(chan sweepRequest)}
+	c.modulation = make(chan modulationRequest)
 	c.controls = civ.NewNetworkControls(cfg.Address, c.queueControl)
 	go func() {
 		defer close(c.done)
@@ -251,6 +254,8 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 	var lastPTTPoll time.Time
 	var lastPTTReply time.Time
 	var pendingCommand []byte
+	var pendingMod modulationRequest
+	var modDeadline time.Time
 	var commandDeadline time.Time
 	var standbyDeadline time.Time
 	var sweep clientSweep
@@ -279,6 +284,10 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 	waitForRead = time.Now().Add(400 * time.Millisecond)
 	for {
 		now := time.Now()
+		if pendingMod.reply != nil && (pendingMod.ctx.Err() != nil || !now.Before(modDeadline)) {
+			pendingMod.reply <- nil
+			pendingMod = modulationRequest{}
+		}
 		if pendingCommand != nil && !now.Before(commandDeadline) {
 			pendingCommand = nil
 			c.setMessage("La emisora no confirmó el ajuste")
@@ -291,7 +300,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 		if confirmed && !releasing {
 			blocks = tx.blocks
 		}
-		if pendingTune != 0 && standbyDeadline.IsZero() && pendingCommand == nil && modeDeadline.IsZero() && scopeStage == 2 &&
+		if pendingTune != 0 && standbyDeadline.IsZero() && pendingCommand == nil && pendingMod.reply == nil && modeDeadline.IsZero() && scopeStage == 2 &&
 			!now.Before(waitForRead) && !now.Before(scopeWriteUntil) {
 			target, pendingTune = pendingTune, 0
 			waitForAck, tuneDeadline = now.Add(500*time.Millisecond), now.Add(2*time.Second)
@@ -300,12 +309,17 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			}
 		}
 		var commands <-chan []byte
+		var modCommands <-chan modulationRequest
 		var modes <-chan byte
 		state := c.Snapshot()
-		idle := target == 0 && pendingTune == 0 && pendingCommand == nil &&
+		idle := target == 0 && pendingTune == 0 && pendingCommand == nil && pendingMod.reply == nil &&
 			modeDeadline.IsZero() && scopeStage == 2 && !now.Before(waitForRead) && !now.Before(scopeWriteUntil)
 		if idle && state.TXKnown && !state.TX && !state.PowerPending && tx.done == nil {
 			commands, modes = c.commands, c.mode
+			if sweep.reports == nil && c.controls.Snapshot().Tuner != 2 &&
+				now.Sub(lastPTTReply) < time.Second && standbyDeadline.IsZero() {
+				modCommands = c.modulation
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -322,7 +336,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 		case <-c.standby:
 			state := c.Snapshot()
 			if tx.done != nil || c.controls.Snapshot().Tuner == 2 || !state.TXKnown || state.TX ||
-				now.Sub(lastPTTReply) >= time.Second || pendingCommand != nil || !modeDeadline.IsZero() ||
+				now.Sub(lastPTTReply) >= time.Second || pendingCommand != nil || pendingMod.reply != nil || !modeDeadline.IsZero() ||
 				!waitForAck.IsZero() || now.Before(scopeWriteUntil) || now.Sub(state.standbyAllowedAt) >= 4*time.Second {
 				c.finishStandby("Standby no disponible en este momento")
 				continue
@@ -334,6 +348,14 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			standbyDeadline = now.Add(1500 * time.Millisecond)
 			if state.BridgePower {
 				standbyDeadline = now.Add(5500 * time.Millisecond)
+			}
+		case request := <-modCommands:
+			if request.ctx.Err() == nil {
+				if err := stream.command(request.data[0], request.data[1:]...); err != nil {
+					return err
+				}
+				stream.sent[int(stream.udpLink.seq)%len(stream.sent)] = nil
+				pendingMod, modDeadline = request, time.Now().Add(700*time.Millisecond)
 			}
 		case command := <-commands:
 			c.setMessage("")
@@ -349,7 +371,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			state := c.Snapshot()
 			if request.ctx.Err() != nil || tx.done != nil || !state.Ready || !state.TXKnown ||
 				state.TX || state.PowerPending || !state.AudioReady || state.Tuning || state.ChangingMode ||
-				pendingCommand != nil || len(c.commands) > 0 || c.controls.Snapshot().Tuner == 2 ||
+				pendingCommand != nil || pendingMod.reply != nil || len(c.commands) > 0 || c.controls.Snapshot().Tuner == 2 ||
 				time.Since(lastPTTReply) > time.Second {
 				request.done <- errors.New("PTT no disponible en la emisora")
 				continue
@@ -413,7 +435,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 				}
 				lastPTTPoll = now
 			}
-			if gotFrequency && pendingCommand == nil && waitForAck.IsZero() {
+			if gotFrequency && pendingCommand == nil && pendingMod.reply == nil && waitForAck.IsZero() {
 				if scopeStage == 2 && target == 0 && modeDeadline.IsZero() && now.Sub(lastPTTReply) < time.Second {
 					if scopeCommand := txScope.Command(c.controls.Snapshot(), now); scopeCommand != nil {
 						if err := stream.command(scopeCommand[0], scopeCommand[1:]...); err != nil {
@@ -558,6 +580,15 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			}
 			lastSeq, haveSeq = seq, true
 			replyAt := time.Now()
+			if pendingMod.reply != nil &&
+				(len(reply) > len(pendingMod.data) && bytes.HasPrefix(reply, pendingMod.data) ||
+					len(reply) == 1 && (reply[0] == 0xfa || reply[0] == 0xfb && len(pendingMod.data) > 4)) {
+				pendingMod.reply <- append([]byte(nil), reply...)
+				pendingMod = modulationRequest{}
+				if len(reply) == 1 {
+					continue
+				}
+			}
 			if len(reply) == 1 && !standbyDeadline.IsZero() {
 				switch reply[0] {
 				case 0xfb:

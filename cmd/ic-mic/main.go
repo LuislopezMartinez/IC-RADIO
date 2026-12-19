@@ -566,6 +566,7 @@ func main() {
 		rl.BeginMode2D(camera)
 		drawConsoleChassis()
 		a.draw(mouse)
+		a.drawModulationSetup(mouse)
 		rl.EndMode2D()
 		rl.EndDrawing()
 	}
@@ -789,6 +790,9 @@ func (a *app) setTX(enabled bool) bool {
 }
 
 func (a *app) setLocalTX(enabled bool) bool {
+	if enabled && a.radio.modulation.visible {
+		return false
+	}
 	if !a.ptt.Connected() {
 		a.message = "Connect the PTT control first"
 		a.radioState = stateError
@@ -894,6 +898,9 @@ func (a *app) update(mouse rl.Vector2) {
 		}
 	}
 	a.updateSignalCompletion(now)
+	if a.updateModulationSetup(mouse) {
+		return
+	}
 	if a.updateVFOEqualize(mouse, state) {
 		return
 	}
