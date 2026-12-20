@@ -80,12 +80,11 @@ func (a *app) updateOutputControls(mouse rl.Vector2, state civ.State, online boo
 	}
 }
 
-func (a *app) drawOutputControls(state civ.State, online bool) {
+func (a *app) drawOutputControls(state civ.State, online, bridge bool) {
 	control := &a.radio.output
-	now := time.Now()
 	drawText("RF POWER", 575, 798, 22, color.text)
 	value, level, shade := "-- W", state.PowerSetting, color.muted
-	hasPower := online && now.Sub(state.PowerAt) < 4*time.Second
+	hasPower := online && showRadioSetting(state.PowerAt, 4*time.Second, bridge)
 	if a.settings.connection() == connectionRemoteIP && online && state.TX && !state.PowerAt.IsZero() {
 		hasPower = true
 	}
@@ -116,14 +115,14 @@ func (a *app) drawOutputControls(state civ.State, online bool) {
 	}
 
 	label, tuneLabel := "TUNER --", "TUNE"
-	known := online && now.Sub(state.TunerAt) < 4*time.Second
+	known := online && showRadioSetting(state.TunerAt, 4*time.Second, bridge)
 	if known {
 		label = "TUNER OFF"
 		if state.Tuner > 0 {
 			label = "TUNER ON"
 		}
 	}
-	tuning := known && state.Tuner == 2
+	tuning := online && time.Since(state.TunerAt) < 4*time.Second && state.Tuner == 2
 	pending := !control.tunerRequested.IsZero()
 	if tuning {
 		tuneLabel = "AJUSTANDO"

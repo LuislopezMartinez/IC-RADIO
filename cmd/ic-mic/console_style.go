@@ -144,16 +144,16 @@ func drawRFOptionSize(rect rl.Rectangle, label string, active bool, size float32
 	drawConsoleText(semiboldFont, label, rect, size, color.bg)
 }
 
-func drawRXButtons(state civ.State, online bool) {
+func drawRXButtons(state civ.State, online, bridge bool) {
 	for _, control := range rfControls {
 		sample := state.RX[control.control]
-		known := online && time.Since(sample.At) < 5*time.Second
+		known := online && showRadioSetting(sample.At, 5*time.Second, bridge)
 		label := control.label
 		active := known && sample.Value != 0
 		if control.control == civ.Preamp {
 			att := state.RX[civ.Attenuator]
 			switch {
-			case !known || time.Since(att.At) >= 5*time.Second:
+			case !known || !showRadioSetting(att.At, 5*time.Second, bridge):
 				label += "   --"
 			case att.Value != 0:
 				label += "   ATT"

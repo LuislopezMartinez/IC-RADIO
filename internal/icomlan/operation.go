@@ -61,4 +61,20 @@ var rxTelemetry = [...][]byte{
 	{0x1a, 5, 1, 9},
 }
 
+func bridgeTelemetryCommand(index int) []byte {
+	// Reserve every third settings poll for RF power, tuner and split/RIT.
+	const fastCount = 6
+	if index%3 == 0 {
+		return rxTelemetry[index/3%fastCount]
+	}
+	// The three LAN modulation registers are irrelevant on the USB bridge.
+	const lanOnlyCount = 3
+	slowCount := len(rxTelemetry) - fastCount - lanOnlyCount
+	slowIndex := (index - index/3 - 1) % slowCount
+	if slowIndex == slowCount-1 {
+		return rxTelemetry[len(rxTelemetry)-1]
+	}
+	return rxTelemetry[fastCount+slowIndex]
+}
+
 var txTelemetry = [...]byte{0x12, 0x13, 0x14, 0x15, 0x16}

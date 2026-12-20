@@ -142,7 +142,8 @@ func (s *Server) localCIV(session *bridgeSession, cmd []byte) []byte {
 		return []byte{}
 	case bytes.Equal(cmd, []byte{0x1c, 0}):
 		state := s.cfg.Radio.Snapshot()
-		if state.TXKnown && time.Since(state.TXAt) < time.Second {
+		if state.TXKnown && state.Error == "" && !state.PoweredOff && time.Since(state.TXAt) < time.Second &&
+			(session.txStarted.IsZero() || state.TXAt.After(session.txStarted)) {
 			value := byte(0)
 			if state.TX {
 				value = 1

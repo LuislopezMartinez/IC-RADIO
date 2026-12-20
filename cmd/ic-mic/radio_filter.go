@@ -258,7 +258,11 @@ func (a *app) sendFilterWidth(hz int) bool {
 	return false
 }
 
-func (r *radioPanel) drawFilterMenu(state civ.State) {
+func showFilterWidth(f civ.FilterState, bridge bool) bool {
+	return f.SSB() && showRadioSetting(f.ModeAt, 3*time.Second, bridge) && showRadioSetting(f.WidthAt, 3*time.Second, bridge)
+}
+
+func (r *radioPanel) drawFilterMenu(state civ.State, bridge bool) {
 	if !r.ifFilter.open {
 		return
 	}
@@ -270,14 +274,14 @@ func (r *radioPanel) drawFilterMenu(state civ.State) {
 	label := "ANCHO  —"
 	if r.editFilterWidth {
 		label = r.input + "_ Hz"
-	} else if widthAvailable(f, time.Now()) {
+	} else if showFilterWidth(f, bridge) {
 		label = fmt.Sprintf("ANCHO  %d Hz", f.WidthHz)
 	}
 	drawConsoleButton(filterWidth, label, r.editFilterWidth, false)
 	drawConsoleButton(filterMinus, "–", false, false)
 	drawConsoleButton(filterPlus, "+", false, false)
 	for i, value := range f.PBT {
-		if value != 128 && recentTuning(time.Now(), f.PBTAt[i]) {
+		if value != 128 && showRadioSetting(f.PBTAt[i], 3*time.Second, bridge) {
 			drawText("PBT activo", 40, 306, 13, color.amber)
 			break
 		}

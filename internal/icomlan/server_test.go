@@ -20,6 +20,7 @@ type bridgeTestRadio struct {
 	frequency int64
 	mode      byte
 	tx        bool
+	hideTX    bool
 	off       bool
 	modSource byte
 	model     byte
@@ -38,7 +39,7 @@ func (r *bridgeTestRadio) Snapshot() civ.State {
 	now := time.Now()
 	sweep := civ.Sweep{Low: r.frequency - 5000, High: r.frequency + 5000, Center: r.frequency, At: now}
 	sweep.Levels[3] = 92
-	return civ.State{Frequency: r.frequency, FrequencyAt: now, TXKnown: true, TX: r.tx, TXAt: now,
+	return civ.State{Frequency: r.frequency, FrequencyAt: now, TXKnown: !r.tx || !r.hideTX, TX: r.tx, TXAt: now,
 		PoweredOff: r.off, Sweep: sweep, TXSweep: sweep}
 }
 
@@ -250,6 +251,48 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool, model byte) 
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("sin confirmación de RX")
+	}
+	if !useOpus && model == 0x94 {
+		lossCtx, cancelLoss := context.WithCancel(serverCtx)
+		defer cancelLoss()
+		lossBlocks := make(chan []byte)
+		lossDone := make(chan error, 1)
+		go func() { lossDone <- c.Transmit(lossCtx, lossBlocks) }()
+		// Keep sending audio so that only the CI-V confirmation can expire.
+		go func() {
+			tick := time.NewTicker(20 * time.Millisecond)
+			defer tick.Stop()
+			for {
+				select {
+				case <-lossCtx.Done():
+					return
+				case <-tick.C:
+					select {
+					case lossBlocks <- pcm:
+					case <-lossCtx.Done():
+						return
+					}
+				}
+			}
+		}()
+		awaitTestState(t, c, nil, func(s State) bool { return s.TX })
+		select {
+		case <-writes:
+		case <-time.After(time.Second):
+			t.Fatal("sin audio antes de simular la pérdida de confirmación")
+		}
+		radio.mu.Lock()
+		radio.hideTX = true
+		radio.mu.Unlock()
+		select {
+		case err := <-lossDone:
+			if err == nil || err.Error() != "se perdió el estado RX/TX por CI-V" || radio.Snapshot().TX {
+				t.Fatalf("pérdida de CI-V: error %v, TX físico %v", err, radio.Snapshot().TX)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("el PTT no volvió a RX tras perder CI-V")
+		}
+		cancelLoss()
 	}
 	awaitTestState(t, c, nil, func(s State) bool { return s.BridgeSWR && s.BridgePower && !s.TX })
 	for _, count := range []int{3, 5} {

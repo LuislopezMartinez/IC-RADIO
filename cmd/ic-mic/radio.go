@@ -960,11 +960,18 @@ func rfFrequency(graph rl.Rectangle, x float32, sweep civ.Sweep) int64 {
 
 func quantizeFrequency(hz, step int64) int64 { return (hz + step/2) / step * step }
 
+// Keep the last confirmed settings visible during a delayed bridge poll.
+// Callers that write to the radio still check the actual age of the reading.
+func showRadioSetting(at time.Time, maxAge time.Duration, bridge bool) bool {
+	return !at.IsZero() && (bridge || time.Since(at) < maxAge)
+}
+
 func (a *app) drawOperation(mouse rl.Vector2) {
 	r := &a.radio
 	var state civ.State
 	var peaks [civ.Samples]byte
 	direct := a.settings.connection() == connectionRemoteIP
+	bridge := direct && a.remoteIPState().USBBridge
 	var dataMode bool
 	if r.session != nil {
 		state, peaks = r.session.TakeDisplaySnapshot()
@@ -1029,7 +1036,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	filterLabel := "FILTRO RX"
 	if online && state.Filter > 0 {
 		filterLabel = fmt.Sprintf("FIL%d", state.Filter)
-		if widthAvailable(state.IF, time.Now()) && state.IF.Slot == state.Filter {
+		if showFilterWidth(state.IF, bridge) && state.IF.Slot == state.Filter {
 			filterLabel = fmt.Sprintf("FIL%d · %d Hz", state.Filter, state.IF.WidthHz)
 		}
 	}
@@ -1037,7 +1044,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	drawText("PASO", 240, 166, 19, color.amber)
 	step := operationTuningStep(r.digitStep, tuningSteps[r.step], true)
 	drawAccentControl(stepRect(), fmt.Sprintf("%d Hz", step), color.amber, r.digitStep != 0)
-	r.drawSplitTuning(state, online, transmitting, mouse)
+	r.drawSplitTuning(state, online, transmitting, bridge, mouse)
 	var powerReading *txReading
 	var readings [6]txReading
 	if transmitting {
@@ -1050,7 +1057,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	a.drawRadioMeter(state, online, powerReading)
 	if transmitting {
 		now := time.Now()
-		r.drawRFControls(state, online)
+		r.drawRFControls(state, online, bridge)
 		a.drawBandButton(state, online)
 		noise := r.noiseThreshold
 		noise.enabled = false
@@ -1068,9 +1075,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	} else {
 		r.txMeters = txMeterDisplay{}
 		r.txSpectrum = txSpectrumTrace{}
-		a.drawRF(state, peaks, online, mouse)
+		a.drawRF(state, peaks, online, bridge, mouse)
 		a.drawBandButton(state, online)
-		r.drawFilterMenu(state)
+		r.drawFilterMenu(state, bridge)
 		a.drawBandPanel(state)
 		if r.receiver.agcOpen {
 			for i := 1; i < len(agcLabels); i++ {
@@ -1097,7 +1104,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	for _, x := range []int32{551, 1228} {
 		rl.DrawLine(x, 789, x, 875, consoleEdge)
 	}
-	a.drawOutputControls(state, online)
+	a.drawOutputControls(state, online, bridge)
 	drawMonitorButton(operationMonitor(), a.monitorEnabled())
 	drawConsoleButton(operationReset(), "RESET SAFE", a.txSignal.safetyActive.Load(), false)
 	msg := a.message
@@ -1209,12 +1216,12 @@ func (a *app) drawRadioMeter(state civ.State, online bool, powerReading *txReadi
 	}
 }
 
-func (r *radioPanel) drawRFControls(state civ.State, online bool) {
+func (r *radioPanel) drawRFControls(state civ.State, online, bridge bool) {
 	drawCutPanel(rl.NewRectangle(7, 225, 1586, 533), 11, color.panel, rl.NewColor(120, 29, 42, 255), 1.5)
 	r.swr.drawButtons()
 	drawRFOption(peakRect(), "PEAK", r.showPeak)
-	drawRXButtons(state, online)
-	r.receiver.draw(state, online)
+	drawRXButtons(state, online, bridge)
+	r.receiver.draw(state, online, bridge)
 	r.cluster.drawButtons()
 	r.zoom.draw()
 	mode := "SCOPE MODE"
@@ -1228,9 +1235,9 @@ func (r *radioPanel) drawRFControls(state civ.State, online bool) {
 	}
 }
 
-func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online bool, mouse rl.Vector2) {
+func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online, bridge bool, mouse rl.Vector2) {
 	r := &a.radio
-	r.drawRFControls(state, online)
+	r.drawRFControls(state, online, bridge)
 	r.noiseThreshold.draw()
 	graph, waterfall := rfGraph(), rfWaterfall()
 	sweep := state.Sweep

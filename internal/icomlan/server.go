@@ -110,13 +110,16 @@ func (s *Server) Serve(ctx context.Context) error {
 	var exchangeCancel context.CancelFunc
 	var pending bool
 	var pendingWrite bool
+	var pendingCommand []byte
 	replies := make(chan bridgeReply, 1)
 	var queuedWrite []byte
+	var queuedReads [][]byte
 	var sweep *serverSweep
 	startExchange := func(current *bridgeSession, command []byte) {
 		work, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
 		exchangeCancel, pending = cancel, true
 		pendingWrite = bridgeWrite(current.radioModel, command)
+		pendingCommand = command
 		go func(data []byte, write bool) {
 			defer cancel()
 			reply, _ := s.cfg.Radio.Exchange(work, data)
@@ -147,6 +150,7 @@ func (s *Server) Serve(ctx context.Context) error {
 			l.sent = [64][]byte{}
 		}
 		session, pending, pendingWrite, queuedWrite = nil, false, false, nil
+		pendingCommand, queuedReads = nil, nil
 	}
 	defer func() {
 		reset()
@@ -213,6 +217,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		case result := <-replies:
 			if result.session == session {
 				pending, pendingWrite = false, false
+				pendingCommand = nil
 				if model, ok := physicalRadioModel(result.data); ok {
 					session.radioModel = model
 				}
@@ -224,6 +229,16 @@ func (s *Server) Serve(ctx context.Context) error {
 						startExchange(session, queuedWrite)
 					}
 					queuedWrite = nil
+				}
+				for !pending && len(queuedReads) > 0 {
+					next := queuedReads[0]
+					queuedReads[0] = nil
+					queuedReads = queuedReads[1:]
+					if reply := s.localCIV(session, next); reply != nil {
+						s.sendCIV(session, reply)
+					} else {
+						startExchange(session, next)
+					}
 				}
 			}
 		case d := <-s.control.incoming:
@@ -291,6 +306,17 @@ func (s *Server) Serve(ctx context.Context) error {
 				if bridgeWrite(session.radioModel, command) {
 					if queuedWrite == nil {
 						queuedWrite = append([]byte(nil), command...)
+					}
+				} else if !bytes.Equal(command, pendingCommand) && len(queuedReads) < 8 {
+					duplicate := false
+					for _, queued := range queuedReads {
+						if bytes.Equal(command, queued) {
+							duplicate = true
+							break
+						}
+					}
+					if !duplicate {
+						queuedReads = append(queuedReads, append([]byte(nil), command...))
 					}
 				}
 				continue

@@ -158,17 +158,19 @@ func drawTuningButton(rect rl.Rectangle, label string, available, active bool, s
 	}
 }
 
-func (r *radioPanel) drawSplitTuning(state civ.State, online, transmitting bool, mouse rl.Vector2) {
+func (r *radioPanel) drawSplitTuning(state civ.State, online, transmitting, bridge bool, mouse rl.Vector2) {
 	now := time.Now()
 	t := state.Tuning
-	drawAccentControl(splitButton, "SPLIT", vfoAccent, online && recentTuning(now, state.SplitAt) && state.Split)
-	drawTuningButton(ritButton, "RIT", online && recentTuning(now, t.RITAt), t.RIT, color.green)
-	ritActive := online && recentTuning(now, t.RITAt) && t.RIT
-	deltaActive := online && recentTuning(now, t.DeltaTXAt) && t.DeltaTX
-	drawTuningButton(deltaButton, "ΔTX", online && recentTuning(now, t.DeltaTXAt), t.DeltaTX, color.red)
+	drawAccentControl(splitButton, "SPLIT", vfoAccent, online && showRadioSetting(state.SplitAt, 3*time.Second, bridge) && state.Split)
+	ritKnown := online && showRadioSetting(t.RITAt, 3*time.Second, bridge)
+	deltaKnown := online && showRadioSetting(t.DeltaTXAt, 3*time.Second, bridge)
+	drawTuningButton(ritButton, "RIT", ritKnown, t.RIT, color.green)
+	ritActive := ritKnown && t.RIT
+	deltaActive := deltaKnown && t.DeltaTX
+	drawTuningButton(deltaButton, "ΔTX", deltaKnown, t.DeltaTX, color.red)
 	offset := "— Hz"
 	offsetAvailable := online && recentTuning(now, t.OffsetAt)
-	if offsetAvailable {
+	if online && showRadioSetting(t.OffsetAt, 3*time.Second, bridge) {
 		offset = fmt.Sprintf("%+d Hz", t.Offset)
 	}
 	adjustable := offsetAvailable && state.TXKnown && !transmitting && !state.PowerPending && r.swr.cancel == nil

@@ -117,6 +117,7 @@ type Session struct {
 	meter                 atomic.Uint32
 	swrMeter              atomic.Bool
 	remotePTT             atomic.Bool
+	bridgePTTPoll         atomic.Bool
 	remotePTTReleaseUntil atomic.Int64
 	mu                    sync.RWMutex
 	state                 State
@@ -275,6 +276,8 @@ func (s *Session) SetPower(level int) bool {
 
 func (s *Session) MeasureSWR(active bool) { s.swrMeter.Store(active) }
 
+func (s *Session) EnableBridgePTTPoll() { s.bridgePTTPoll.Store(true) }
+
 func (s *Session) ConfirmRemotePTT(active bool) {
 	if !active {
 		s.remotePTTReleaseUntil.Store(time.Now().Add(time.Second).UnixNano())
@@ -367,6 +370,13 @@ func (s *Session) run(port Port) {
 			bridge = exchange{}
 			state := s.Snapshot()
 			live := now.Sub(state.LastReply) < 2*time.Second
+			priorityPTT := s.bridgePTTPoll.Load() && live && !state.PowerPending && !state.PoweredOff &&
+				!s.swrMeter.Load() && now.Sub(lastPTTProbe) >= 200*time.Millisecond &&
+				now.Sub(state.TXAt) >= 200*time.Millisecond
+			exchanges := s.exchange
+			if priorityPTT {
+				exchanges = nil
+			}
 			var cmd []byte
 			select {
 			case request := <-s.power:
@@ -390,7 +400,7 @@ func (s *Session) run(port Port) {
 					cmd = request
 					readback = commandReadback(request)
 				}
-			case request := <-s.exchange:
+			case request := <-exchanges:
 				_, classicWrite := BackupCommand(0x94, request.data)
 				_, mk2Write := BackupCommand(0xb6, request.data)
 				if request.ctx.Err() == nil && !state.PowerPending && !s.swrMeter.Load() &&
@@ -412,6 +422,10 @@ func (s *Session) run(port Port) {
 					poweringOn, powerSent = true, now
 					probeUntil, readback = time.Time{}, nil
 				}
+			}
+			if cmd == nil && priorityPTT {
+				cmd = []byte{0x1c, 0}
+				lastPTTProbe = now
 			}
 			if cmd == nil && live && !state.PowerPending && !state.PoweredOff && !s.swrMeter.Load() {
 				cmd = txScope.Command(state, now)

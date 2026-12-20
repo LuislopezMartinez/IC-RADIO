@@ -146,11 +146,11 @@ func drawPreampMenu(state civ.State) {
 	}
 }
 
-func (c receiverControls) draw(state civ.State, online bool) {
+func (c receiverControls) draw(state civ.State, online, bridge bool) {
 	for i, knob := range receiverKnobs {
 		rect := receiverKnobRect(i)
 		sample := state.RX[knob.control]
-		known := online && time.Since(sample.At) < 5*time.Second
+		known := online && showRadioSetting(sample.At, 5*time.Second, bridge)
 		value := int(sample.Value)
 		if c.dragging && c.knob == i {
 			value, known = c.preview, true
@@ -170,7 +170,7 @@ func (c receiverControls) draw(state civ.State, online bool) {
 	}
 	sample := state.RX[civ.AGC]
 	label := "AGC --"
-	if online && time.Since(sample.At) < 5*time.Second && int(sample.Value) < len(agcLabels) {
+	if online && showRadioSetting(sample.At, 5*time.Second, bridge) && int(sample.Value) < len(agcLabels) {
 		label = "AGC " + agcLabels[sample.Value]
 	}
 	drawConsoleButtonSize(agcRect(), label+" ▼", c.agcOpen, false, 16)

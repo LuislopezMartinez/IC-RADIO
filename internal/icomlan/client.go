@@ -261,6 +261,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 	var releasing, confirmed, releaseSent bool
 	var lastPTTPoll time.Time
 	var lastPTTReply time.Time
+	var lastBridgeTelemetry time.Time
 	var pendingCommand []byte
 	var pendingMod modulationRequest
 	var modDeadline time.Time
@@ -425,6 +426,18 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 				if !releasing && (!now.Before(txDeadline) || !c.Snapshot().AudioReady || now.Sub(lastPTTReply) > time.Second) {
 					releasing, confirmed = true, false
 					tx.err = errors.New("se perdió la confirmación de TX o el flujo de audio")
+					if control.usbBridge {
+						switch {
+						case now.Sub(lastPTTReply) > time.Second:
+							tx.err = errors.New("se perdió el estado RX/TX por CI-V")
+						case !c.Snapshot().AudioReady:
+							tx.err = errors.New("se perdió el enlace de audio TX")
+						case blocks == nil:
+							tx.err = errors.New("la emisora no confirmó TX")
+						default:
+							tx.err = errors.New("se interrumpió el audio TX del micrófono")
+						}
+					}
 					txDeadline, txRetry = now.Add(2*time.Second), now
 				}
 				if releasing && !now.Before(txRetry) {
@@ -438,7 +451,12 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 					releaseSent = true
 				}
 			}
-			if pendingCommand == nil && (now.Sub(lastPTTPoll) >= 300*time.Millisecond || tx.done != nil && !confirmed) {
+			pttInterval := 300 * time.Millisecond
+			if control.usbBridge {
+				pttInterval = 180 * time.Millisecond
+			}
+			if (pendingCommand == nil || control.usbBridge) && (now.Sub(lastPTTPoll) >= pttInterval ||
+				!control.usbBridge && tx.done != nil && !confirmed) {
 				if err := stream.command(0x1c, 0); err != nil {
 					return err
 				}
@@ -456,6 +474,12 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 							stream.sent[int(stream.udpLink.seq)%len(stream.sent)] = nil
 						}
 					}
+				}
+				if control.usbBridge && !state.TX {
+					if now.Sub(lastBridgeTelemetry) < 120*time.Millisecond {
+						continue
+					}
+					lastBridgeTelemetry = now
 				}
 				var command []byte
 				switch {
@@ -478,6 +502,9 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 				default:
 					index := telemetryIndex - telemetryIndex/4 - 1
 					command = rxTelemetry[index%len(rxTelemetry)]
+					if control.usbBridge {
+						command = bridgeTelemetryCommand(index)
+					}
 				}
 				if !state.TX {
 					telemetryIndex++
@@ -668,8 +695,15 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 						tx.done <- tx.err
 						tx = txRequest{}
 					case !on && confirmed:
-						tx.done <- errors.New("la emisora interrumpió el PTT")
-						tx = txRequest{}
+						err := errors.New("la emisora interrumpió el PTT")
+						if control.usbBridge {
+							releasing, confirmed = true, false
+							tx.err = err
+							txDeadline, txRetry = time.Now().Add(2*time.Second), time.Now()
+						} else {
+							tx.done <- err
+							tx = txRequest{}
+						}
 					}
 				}
 				continue
