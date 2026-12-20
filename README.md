@@ -1,6 +1,6 @@
 # IC-RADIO
 
-IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and PTT over RTS or DTR. Local USB connects directly over USB. Remote-IP connects over Ethernet to a MK2 or to the included server bridging a classic IC-7300 over USB.
+IC-RADIO is a Windows console dedicated to local and remote control of the Icom IC-7300 and IC-7300MK2. It combines USB CI-V radio control, real-time RX/TX audio processing, and USB PTT over DTR. Local USB connects directly over USB. Remote-IP connects over Ethernet to a MK2 or to the included server bridging a classic IC-7300 over USB.
 
 ![IC-RADIO Operation view showing the NOISE FLOOR slider and redesigned VFO controls](assets/screenshots/ic-radio-interface.png)
 
@@ -27,7 +27,7 @@ IC-RADIO is a Windows console dedicated to local and remote control of the Icom 
 - Monitor clock-drift compensation and risky-route feedback detection.
 - Progressive TX saturation protection with manual safety reset.
 - Automatic 100% volume and unmute preparation for the radio USB endpoint.
-- PTT over RTS or DTR with Hold and Lock modes, configurable shortcut, and
+- USB PTT over DTR with Hold and Lock modes, configurable shortcut, and
   emergency return to RX with Escape.
 - Persistent independent RX/TX settings and three named global presets.
 - Self-contained source tree: the DSP core and all Go dependencies are
@@ -35,7 +35,7 @@ IC-RADIO is a Windows console dedicated to local and remote control of the Icom 
 
 ## Compatibility
 
-IC-RADIO targets the **Icom IC-7300** and **Icom IC-7300MK2**. Connect the radio to the Windows PC over USB and select its CI-V serial port. For audio and PTT, select the radio's USB recording and playback devices, set USB audio as the modulation source, and match the radio's USB SEND setting to RTS or DTR in IC-RADIO.
+IC-RADIO targets the **Icom IC-7300** and **Icom IC-7300MK2**. Connect the radio to the Windows PC over USB and select its CI-V serial port. For audio and PTT, select the radio's USB recording and playback devices, set USB audio as the modulation source, and set the radio's USB SEND to DTR on the selected USB interface.
 
 Use the CI-V address shown in your radio's settings. The IC-7300 factory address is `94h`. For the IC-7300MK2, consult the [Icom CI-V reference guide](https://www.icomjapan.com/support/manual/4486/) and enter the address configured on your radio.
 
@@ -80,7 +80,7 @@ copies under `THIRD_PARTY_LICENSES` before redistributing IC-RADIO.
 
 ## Local USB control
 
-Open **CFG** to select the radio's USB COM port and the RTS or DTR line used for PTT, then connect. On the radio, set **CI-V USB Port** to **Unlink from [REMOTE]**, **CI-V USB Baud Rate** to **115200**, and enable **CI-V Transceive** for immediate dial updates. Match the CI-V address in CFG to the address configured on your radio. Open the radio's **SCOPE** if sweep data does not appear. Close other applications that have opened the same COM port. For a PTT-only setup, turn off **CI-V USB** in CFG.
+Open **CFG** to select the radio's USB COM port, then connect. The client uses DTR for USB PTT. On the radio, set **CI-V USB Port** to **Unlink from [REMOTE]**, **CI-V USB Baud Rate** to **115200**, and enable **CI-V Transceive** for immediate dial updates. Match the CI-V address in CFG to the address configured on your radio. Open the radio's **SCOPE** if sweep data does not appear. Close other applications that have opened the same COM port. For a PTT-only setup, turn off **CI-V USB** in CFG.
 
 **Operación** shows the radio frequency, operating mode, filter, RX/TX state, and RF spectrum with a waterfall. Click a digit and scroll over the frequency readout to tune in that digit’s steps, with lower places rounded in the direction of the scroll. Right-click the readout for direct Hz or MHz entry and press Enter. Click the trace or waterfall to tune to a signal. Enable **PEAK** to display a per-bin peak trace that drops gradually after each pulse. Click the span control to cycle spans in Center mode. The spectrum displays the radio's **REF** level in dB when a recent CI-V reading is available. Click the meter to select a reading on the PC. In **S / Po** mode, the reading follows the radio's receive or transmit state. The meter selection on the radio's physical screen is not synchronized.
 
@@ -148,7 +148,9 @@ During transmission, Operación displays output power, SWR, ALC, supply voltage 
 
 ## Remote control via the local server
 
-The Windows ZIP includes `ic-radio-server.exe`. Run it on the Windows PC connected to the IC-7300 or IC-7300MK2, select the USB COM port and CI-V address, and set an access password. The default PTT line is RTS. If the radio uses DTR, start the server with `-ptt-line DTR`. Run `ic-radio-server.exe -h` for the available options. If multiple matching USB audio devices are present, start the server interactively and choose the radio RX input and TX output. The server remembers the selected device IDs. The remote client displays the server-side device names when available.
+The Windows ZIP includes `ic-radio-server.exe`. Run it on the Windows PC connected to the IC-7300 or IC-7300MK2, select the USB COM port and CI-V address, and set an access password. The default PTT line is DTR. The server reads USB SEND over CI-V before enabling remote PTT. On the MK2, USB SEND must also match the selected USB serial interface (A or B). A radio configured for RTS requires the explicit `-ptt-line RTS` option. Run `ic-radio-server.exe -h` for the available options. If multiple matching USB audio devices are present, start the server interactively and choose the radio RX input and TX output. The server remembers the selected device IDs. The remote client displays the server-side device names when available.
+
+When started in a console with DTR selected, the server offers to correct a mismatched USB SEND setting immediately after password entry and before opening the network ports. Press Enter to accept or type `n` to skip. The server enables remote PTT after reading back the correct setting.
 
 The [Android microphone](android/README.md) connects by Wi-Fi to the local Windows console. It plays RX audio, sends microphone audio through the console's TX processing and follows its configured PTT mode.
 

@@ -39,7 +39,7 @@ func run() error {
 	username := flag.String("usuario", "ic-radio", "Usuario para Remote-IP")
 	rxName := flag.String("rx-audio", "", "Nombre exacto de la entrada USB de audio de la emisora (detección automática por defecto)")
 	txName := flag.String("tx-audio", "", "Nombre exacto de la salida USB de audio de la emisora (detección automática por defecto)")
-	pttLine := flag.String("ptt-line", "RTS", "Línea USB SEND de la emisora (RTS o DTR)")
+	pttLine := flag.String("ptt-line", string(ptt.DTR), "Línea USB SEND de la emisora (DTR por defecto; RTS opcional)")
 	flag.Parse()
 	line := ptt.Line(strings.ToUpper(*pttLine))
 	if line != ptt.RTS && line != ptt.DTR {
@@ -130,6 +130,16 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 	if !legacy {
 		radio.EnableBridgePolling()
 	}
+	iface := usbInterface(cfg.COM, ptt.Ports())
+	verified, err := verifyStartupUSBSend(parent, radio, cfg.COM, iface, line, selectionInput)
+	if err != nil {
+		return err
+	}
+	var pttVerified atomic.Bool
+	pttVerified.Store(verified)
+	if err := parent.Err(); err != nil {
+		return err
+	}
 	var audioHandler http.Handler
 	audio := &remote.RXAudio{}
 	audioDevice, rxID, stopAudio, audioErr := startRXCapture(audio, audioChoice{
@@ -156,7 +166,7 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 			tx = &remote.TXAudio{
 				Ready: func() bool {
 					state := radio.Snapshot()
-					return state.Error == "" && !state.PowerPending && !state.PoweredOff && state.Tuner != 2 &&
+					return pttVerified.Load() && state.Error == "" && !state.PowerPending && !state.PoweredOff && state.Tuner != 2 &&
 						state.TXKnown && !state.TX && state.TXAt.After(releasedAt) && time.Since(state.TXAt) < time.Second
 				},
 				Keyed: func() bool {
@@ -254,6 +264,38 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 		fmt.Println("Deja esta ventana abierta. Para detener el servidor, pulsa Ctrl+C aquí.")
 	}
 	fmt.Println("\nEstado del cliente — esperando conexión.")
+	checkedPTT := make(chan struct{})
+	go func() {
+		defer close(checkedPTT)
+		if tx == nil || pttVerified.Load() {
+			return
+		}
+		tick := time.NewTicker(2 * time.Second)
+		defer tick.Stop()
+		var lastError string
+		for {
+			state := radio.Snapshot()
+			if !state.FrequencyAt.IsZero() && state.Error == "" && !state.PowerPending && !state.PoweredOff && !state.TX {
+				checkCtx, stopCheck := context.WithTimeout(ctx, time.Second)
+				setting, err := checkUSBSend(checkCtx, radio.Exchange, cfg.COM, iface, line)
+				stopCheck()
+				if err == nil {
+					pttVerified.Store(true)
+					fmt.Printf("USB SEND verificado en %s (%s). PTT remoto habilitado.\n", setting, cfg.COM)
+					return
+				}
+				if ctx.Err() == nil && err.Error() != lastError {
+					lastError = err.Error()
+					fmt.Printf("PTT remoto deshabilitado. %s.\n", lastError)
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
 	watching := make(chan struct{})
 	go func() {
 		defer close(watching)
@@ -305,6 +347,7 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 	<-stopped
 	<-saved
 	<-watching
+	<-checkedPTT
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -542,13 +542,6 @@ func (a *app) updateRadioConfig(mouse rl.Vector2) {
 				}
 			}
 		}
-		if clicked(mouse, configPTTLine) {
-			if a.line == ptt.RTS {
-				a.line = ptt.DTR
-			} else {
-				a.line = ptt.RTS
-			}
-		}
 		if len(a.ports) > 0 && clicked(mouse, configConnect) {
 			a.connectPTT()
 		}
@@ -692,7 +685,7 @@ func (a *app) drawLocalConfig() {
 	}
 	drawConfigButton(configCOM, port, false, editable && len(a.ports) > 0, false)
 	drawConfigButton(configSearchPorts, "BUSCAR PUERTOS", false, editable, false)
-	drawConfigButton(configPTTLine, string(a.line), false, editable, false)
+	drawConfigButton(configPTTLine, "PTT DTR", false, false, false)
 	label := "CONECTAR"
 	if connected {
 		label = "DESCONECTAR"

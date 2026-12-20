@@ -407,8 +407,10 @@ func (s *Session) run(port Port) {
 			case request := <-exchanges:
 				_, classicWrite := BackupCommand(0x94, request.data)
 				_, mk2Write := BackupCommand(0xb6, request.data)
+				usbSendWrite := len(request.data) == 5 && request.data[0] == 0x1a && request.data[1] == 5 &&
+					request.data[2] == 0 && (request.data[3] == 0x78 || request.data[3] == 0x96)
 				if request.ctx.Err() == nil && !state.PowerPending && !s.swrMeter.Load() &&
-					(!(classicWrite || mk2Write) || live && state.TXKnown && !state.TX && !state.PoweredOff &&
+					(!(classicWrite || mk2Write || usbSendWrite) || live && state.TXKnown && !state.TX && !state.PoweredOff &&
 						state.Tuner != 2 && now.Sub(state.TXAt) < time.Second) {
 					cmd, bridge = request.data, request
 				}

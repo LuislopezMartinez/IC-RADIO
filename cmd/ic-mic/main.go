@@ -265,7 +265,6 @@ type settings struct {
 	Input            string                     `json:"input"`
 	Output           string                     `json:"output"`
 	COM              string                     `json:"com"`
-	PTTLine          ptt.Line                   `json:"ptt_line"`
 	Config           audio.Config               `json:"dsp"`
 	FiltersEnabled   bool                       `json:"filters_enabled"`
 	GainEnabled      bool                       `json:"gain_enabled"`
@@ -342,7 +341,6 @@ type app struct {
 	inIndex                 int
 	outIndex                int
 	comIndex                int
-	line                    ptt.Line
 	message                 string
 	txSince                 time.Time
 	spectrum                []float32
@@ -402,7 +400,7 @@ func main() {
 	if err != nil {
 		panic(err)
 	}
-	a := &app{processor: p, engine: e, config: audio.DefaultConfig(), spectrum: make([]float32, 257), dragEQ: -1, cutoffDrag: -1, controlDrag: -1, notchDrag: -1, echoDrag: -1, presetOverwrite: -1, openDeviceMenu: -1, line: ptt.RTS, mode: "tx", radioState: stateTXReady, txSignal: txSignal, monitor: monitor, signalSequencer: signalSequencer, signalSelected: -1, signalDrag: -1, signalPianoBase: 48}
+	a := &app{processor: p, engine: e, config: audio.DefaultConfig(), spectrum: make([]float32, 257), dragEQ: -1, cutoffDrag: -1, controlDrag: -1, notchDrag: -1, echoDrag: -1, presetOverwrite: -1, openDeviceMenu: -1, mode: "tx", radioState: stateTXReady, txSignal: txSignal, monitor: monitor, signalSequencer: signalSequencer, signalSelected: -1, signalDrag: -1, signalPianoBase: 48}
 	defer func() {
 		a.radio.swr.close()
 		a.consumeSWRReports()
@@ -590,9 +588,6 @@ func (a *app) refreshDevices() {
 	a.inIndex = namedDevice(a.inputs, a.settings.Input)
 	a.outIndex = namedDevice(a.outputs, a.settings.Output)
 	a.comIndex = namedPort(a.ports, a.settings.COM)
-	if a.settings.PTTLine == ptt.DTR {
-		a.line = ptt.DTR
-	}
 	if a.settings.isRemote() {
 		return
 	}
@@ -759,7 +754,7 @@ func (a *app) connectPTT() {
 func (a *app) openRadioPort(port string, forceCIV bool) bool {
 	a.radio.session = nil
 	a.radio.initialVFOPending = false
-	if err := a.ptt.Connect(port, a.line); err != nil {
+	if err := a.ptt.Connect(port, ptt.DTR); err != nil {
 		a.message = err.Error()
 		return false
 	}
@@ -767,8 +762,8 @@ func (a *app) openRadioPort(port string, forceCIV bool) bool {
 		a.ptt.Close()
 		return false
 	}
-	a.settings.COM, a.settings.PTTLine = port, a.line
-	a.message = "PTT connected on " + a.settings.COM + " · " + string(a.line)
+	a.settings.COM = port
+	a.message = "PTT connected on " + a.settings.COM + " · DTR"
 	a.save()
 	return true
 }
