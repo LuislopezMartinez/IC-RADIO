@@ -86,6 +86,7 @@ type bridgeSession struct {
 	auth, streams, serialReady, audioReady bool
 	scope, waveform                        bool
 	address                                byte
+	radioModel                             byte
 	last                                   time.Time
 	serialSeq, audioSeq, incomingAudioSeq  uint16
 	haveAudioSeq                           bool
@@ -115,18 +116,18 @@ func (s *Server) Serve(ctx context.Context) error {
 	startExchange := func(current *bridgeSession, command []byte) {
 		work, cancel := context.WithTimeout(ctx, 350*time.Millisecond)
 		exchangeCancel, pending = cancel, true
-		pendingWrite = bridgeWrite(command)
-		go func(data []byte) {
+		pendingWrite = bridgeWrite(current.radioModel, command)
+		go func(data []byte, write bool) {
 			defer cancel()
 			reply, _ := s.cfg.Radio.Exchange(work, data)
-			if len(reply) == 0 && bridgeWrite(data) {
+			if len(reply) == 0 && write {
 				reply = []byte{0xfa}
 			}
 			select {
 			case replies <- bridgeReply{current, reply}:
 			case <-ctx.Done():
 			}
-		}(append([]byte(nil), command...))
+		}(append([]byte(nil), command...), pendingWrite)
 	}
 	reset := func() {
 		if sweep != nil {
@@ -212,6 +213,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		case result := <-replies:
 			if result.session == session {
 				pending, pendingWrite = false, false
+				if model, ok := physicalRadioModel(result.data); ok {
+					session.radioModel = model
+				}
 				s.sendCIV(session, result.data)
 				if queuedWrite != nil {
 					if reply := s.localCIV(session, queuedWrite); reply != nil {
@@ -274,7 +278,7 @@ func (s *Server) Serve(ctx context.Context) error {
 				continue
 			}
 			session.address = p[23]
-			if sweep != nil && (bridgeWrite(command) ||
+			if sweep != nil && (bridgeWrite(session.radioModel, command) ||
 				len(command) == 3 && command[0] == 0x1c && command[1] == 0) {
 				s.sendCIV(session, []byte{0xfa})
 				continue
@@ -284,7 +288,7 @@ func (s *Server) Serve(ctx context.Context) error {
 				continue
 			}
 			if pending {
-				if bridgeWrite(command) {
+				if bridgeWrite(session.radioModel, command) {
 					if queuedWrite == nil {
 						queuedWrite = append([]byte(nil), command...)
 					}

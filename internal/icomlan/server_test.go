@@ -22,6 +22,7 @@ type bridgeTestRadio struct {
 	tx        bool
 	off       bool
 	modSource byte
+	model     byte
 }
 
 func (r *bridgeTestRadio) SetRadioPower(on bool) bool {
@@ -54,13 +55,13 @@ func (r *bridgeTestRadio) Exchange(_ context.Context, data []byte) ([]byte, erro
 	case 0x0f:
 		return []byte{0x0f, 0}, nil
 	case 0x19:
-		return []byte{0x19, 0, 0x94}, nil
+		return []byte{0x19, 0, r.model}, nil
 	case 0x1a:
 		if len(data) >= 4 {
 			switch data[3] {
-			case 0x65:
+			case 0x65, 0x81:
 				return append(data[:4:4], 1, 0x28), nil
-			case 0x66:
+			case 0x66, 0x84:
 				if len(data) == 5 {
 					r.modSource = data[4]
 					return []byte{0xfb}, nil
@@ -80,19 +81,25 @@ func (r *bridgeTestRadio) Exchange(_ context.Context, data []byte) ([]byte, erro
 }
 
 func TestRemoteIPClientAgainstUSBBridge(t *testing.T) {
-	t.Run("PCM", func(t *testing.T) { testRemoteIPClientAgainstUSBBridge(t, false) })
+	t.Run("PCM", func(t *testing.T) { testRemoteIPClientAgainstUSBBridge(t, false, 0x94) })
+	t.Run("MK2 by USB", func(t *testing.T) { testRemoteIPClientAgainstUSBBridge(t, false, 0xb6) })
 	t.Run("Opus", func(t *testing.T) {
 		codec, err := audioopus.New()
 		if err != nil {
 			t.Skip(err)
 		}
 		codec.Close()
-		testRemoteIPClientAgainstUSBBridge(t, true)
+		testRemoteIPClientAgainstUSBBridge(t, true, 0x94)
 	})
 }
 
-func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool) {
-	radio := &bridgeTestRadio{frequency: 7100000, mode: 1}
+func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool, model byte) {
+	radio := &bridgeTestRadio{frequency: 7100000, mode: 1, model: model}
+	source, level := "MIC", byte(0x65)
+	if model == 0xb6 {
+		radio.modSource = 5
+		source, level = "LAN", 0x81
+	}
 	rx := make(chan []byte, 1)
 	writes := make(chan []float32, 4)
 	tx := &BridgeTX{
@@ -149,7 +156,8 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool) {
 			t.Error(err)
 		}
 	}()
-	clientCfg := Config{Host: "127.0.0.1", Port: cfg.Port, Address: DefaultCIV, Username: cfg.Username, Password: "incorrect"}
+	// A user switching from a direct radio may have left its CI-V address stored.
+	clientCfg := Config{Host: "127.0.0.1", Port: cfg.Port, Address: 0x94, Username: cfg.Username, Password: "incorrect"}
 	rejected := Connect(clientCfg)
 	awaitTestState(t, rejected, nil, func(s State) bool { return !s.Connecting && !s.Ready && s.Message != "" })
 	rejected.Close()
@@ -172,11 +180,14 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool) {
 		modCtx, cancel := context.WithTimeout(serverCtx, 15*time.Second)
 		defer cancel()
 		changes, err := civ.ReadModulation(modCtx, c.ModulationExchange, false)
-		if err != nil || len(changes) != 1 || changes[0].Before != "MIC" || changes[0].After != "USB" {
+		if err != nil || len(changes) != 1 || changes[0].Before != source || changes[0].After != "USB" {
 			t.Fatalf("USB modulation setup: %+v, %v", changes, err)
 		}
 		if err := civ.ApplyModulation(modCtx, c.ModulationExchange, false, changes); err != nil {
 			t.Fatal(err)
+		}
+		if data, err := c.BackupExchange(modCtx, []byte{0x1a, 5, 0, level}); err != nil || len(data) != 6 {
+			t.Fatalf("USB MOD level backup: % X, %v", data, err)
 		}
 		memory, err := c.BackupExchange(modCtx, []byte{0x1a, 0, 0, 1})
 		if err != nil || len(memory) != 5 || memory[4] != 0xff {

@@ -26,15 +26,24 @@ func (c *Client) ModulationExchange(ctx context.Context, data []byte) ([]byte, e
 }
 
 func (c *Client) BackupExchange(ctx context.Context, data []byte) ([]byte, error) {
+	state := c.Snapshot()
 	model := byte(0xb6)
-	if c.Snapshot().USBBridge {
-		model = 0x94
+	if state.USBBridge {
+		model = state.radioModel
 	}
 	allowed, write := civ.BackupCommand(model, data)
 	if !allowed && !bytes.Equal(data, []byte{0x19, 0}) {
 		return nil, errors.New("ajuste fuera del catálogo de copias")
 	}
 	return c.settingExchange(ctx, data, write)
+}
+
+func physicalRadioModel(reply []byte) (byte, bool) {
+	if len(reply) == 3 && reply[0] == 0x19 && reply[1] == 0 &&
+		(reply[2] == 0x94 || reply[2] == 0xb6) {
+		return reply[2], true
+	}
+	return 0, false
 }
 
 func (c *Client) settingExchange(ctx context.Context, data []byte, write bool) ([]byte, error) {
@@ -87,7 +96,7 @@ func (m *modulationSettings) receive(data []byte) {
 
 // ModulationWarning describes the actual input read from the MK2 for voice modes.
 func (s State) ModulationWarning() string {
-	if !s.Ready || !s.ModeKnown || s.Mode > 2 && s.Mode != 5 {
+	if !s.Ready || s.USBBridge || !s.ModeKnown || s.Mode > 2 && s.Mode != 5 {
 		return ""
 	}
 	index, setting := 0, "DATA OFF MOD"

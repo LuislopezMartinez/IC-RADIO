@@ -226,21 +226,21 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 	defer cancel()
 	useColor, restoreColor := consoleColor()
 	defer restoreColor()
-	showConnection(*cfg, useColor)
-	if !legacy {
-		port, _ := strconv.Atoi(cfg.Port)
-		fmt.Printf("Remote-IP · usuario %s · dirección CI-V B6h · UDP %d/%d/%d\n", username, port, port+1, port+2)
-	}
+	showLinkHeading("1. Servidor ↔ emisora (USB)", useColor)
+	fmt.Printf("  Puerto serie             %s\n", cfg.COM)
+	fmt.Printf("  CI-V de la emisora      %sh\n", cfg.CIV)
+	fmt.Printf("  Línea de PTT USB        %s\n", line)
 	if audioErr != nil {
-		fmt.Printf("Audio de recepción no disponible — %v\n", audioErr)
+		fmt.Printf("  Audio RX                No disponible (%v)\n", audioErr)
 	} else {
-		fmt.Printf("Audio de recepción — %s\n", audioDevice)
+		fmt.Printf("  Audio RX                %s\n", audioDevice)
 	}
 	if txErr != nil {
-		fmt.Printf("Audio de transmisión no disponible — %v\n", txErr)
+		fmt.Printf("  Audio TX                No disponible (%v)\n", txErr)
 	} else {
-		fmt.Printf("Audio de transmisión — %s · PTT %s\n", txDevice, line)
+		fmt.Printf("  Audio TX                %s\n", txDevice)
 	}
+	showClientLink(cfg.Port, username, legacy, useColor)
 	if interactive {
 		mode := "Remote-IP"
 		if legacy {
@@ -311,41 +311,38 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 	return nil
 }
 
-func showConnection(cfg configuration, useColor bool) {
-	lines := []string{
-		"DATOS PARA CONECTAR IC-RADIO",
-		"Direccion del servidor  127.0.0.1",
-		"Puerto de conexion      " + cfg.Port,
-		"Emisora por USB         " + cfg.COM + " / CI-V " + cfg.CIV + "h",
-		"Contrasena              La que has configurado",
+func showClientLink(port, username string, legacy, useColor bool) {
+	if legacy {
+		showLinkHeading("2. Cliente IC-RADIO ↔ servidor (Remote-USB)", useColor)
+		fmt.Printf("  Puerto TCP (HTTP)       %s\n", port)
+	} else {
+		showLinkHeading("2. Cliente IC-RADIO ↔ servidor (Remote-IP)", useColor)
+		controlPort, _ := strconv.Atoi(port)
+		fmt.Printf("  CI-V virtual en CFG     %02Xh (dirección que escucha el servidor)\n", icomlan.DefaultCIV)
+		fmt.Printf("  Puerto UDP en CFG       %d (control)\n", controlPort)
+		fmt.Printf("  Otros puertos UDP       %d (CI-V), %d (audio)\n", controlPort+1, controlPort+2)
+		fmt.Printf("  Usuario en CFG          %s\n", username)
 	}
+	fmt.Println("  Contraseña en CFG       La configurada en el servidor")
+	fmt.Println("  IP desde este PC        127.0.0.1")
 	if addresses, err := net.InterfaceAddrs(); err == nil {
 		for _, address := range addresses {
 			ip, _, err := net.ParseCIDR(address.String())
 			if err == nil && ip.To4() != nil && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
-				lines = append(lines, "LAN address             "+ip.String())
+				fmt.Printf("  IP desde la red local   %s\n", ip)
 			}
 		}
 	}
-	width := 0
-	for _, line := range lines {
-		width = max(width, len(line))
-	}
-	border := "+" + strings.Repeat("-", width+2) + "+"
-	var box strings.Builder
+	fmt.Println()
+}
+
+func showLinkHeading(heading string, useColor bool) {
+	fmt.Println()
 	if useColor {
-		box.WriteString("\x1b[96m")
+		fmt.Printf("\x1b[96m%s\x1b[0m\n", heading)
+		return
 	}
-	fmt.Fprintln(&box, "\n"+border)
-	for _, line := range lines {
-		fmt.Fprintf(&box, "| %-*s |\n", width, line)
-	}
-	fmt.Fprint(&box, border)
-	if useColor {
-		box.WriteString("\x1b[0m")
-	}
-	fmt.Fprintln(&box)
-	fmt.Print(box.String())
+	fmt.Println(heading)
 }
 
 func watchClient(ctx context.Context, lastActivity *atomic.Int64) {

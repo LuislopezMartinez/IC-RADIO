@@ -357,7 +357,7 @@ func (s *Session) run(port Port) {
 				txScope = TXScopeMode{}
 				enableAt, enableOutput, readback = time.Time{}, false, nil
 				powerSent, offAck = time.Time{}, time.Time{}
-			case now.Sub(powerSent) >= 5*time.Second:
+			case now.Sub(powerSent) >= powerCommandTimeout(poweringOn):
 				s.finishPower(false, "La emisora no confirmó la orden")
 				powerSent, offAck = time.Time{}, time.Time{}
 			}
@@ -483,6 +483,16 @@ func (s *Session) run(port Port) {
 			s.receive(frame, &scope, now)
 		})
 	}
+}
+
+// RadioWakeTimeout allows a sleeping radio time to initialize CI-V after power-on.
+const RadioWakeTimeout = 18 * time.Second
+
+func powerCommandTimeout(poweringOn bool) time.Duration {
+	if poweringOn {
+		return RadioWakeTimeout
+	}
+	return 5 * time.Second
 }
 
 var txTelemetryPoll = [...][]byte{

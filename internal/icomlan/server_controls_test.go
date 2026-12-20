@@ -18,7 +18,7 @@ func TestUSBBridgeRoutesConsoleControls(t *testing.T) {
 	controls.Reply([]byte{0x1a, 3, 0x20}, now)
 	check := func(label string, command func() bool) {
 		t.Helper()
-		if accepted := command(); !accepted || !bridgeSupported(sent) {
+		if accepted := command(); !accepted || !bridgeSupported(0x94, sent) {
 			t.Errorf("%s: accepted=%v command=% x", label, accepted, sent)
 		}
 	}

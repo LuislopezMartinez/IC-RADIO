@@ -10,7 +10,9 @@ import (
 
 type modulationSetup struct {
 	link                       any
-	connectedAt                time.Time
+	readySince                 time.Time
+	powerPaused                bool
+	attempts                   int
 	checked, visible, applying bool
 	lan                        bool
 	exchange                   civ.ModulationExchange
@@ -18,6 +20,22 @@ type modulationSetup struct {
 	detail                     string
 	done                       <-chan modulationResult
 	cancel                     context.CancelFunc
+}
+
+const (
+	modulationSettlingTime = 1200 * time.Millisecond
+	modulationReadAttempts = 3
+)
+
+func (m *modulationSetup) settled(now time.Time, ready bool) bool {
+	if !ready {
+		m.readySince = time.Time{}
+		return false
+	}
+	if m.readySince.IsZero() {
+		m.readySince = now
+	}
+	return now.Sub(m.readySince) >= modulationSettlingTime
 }
 
 type modulationResult struct {
@@ -36,7 +54,8 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 	var link any
 	var exchange civ.ModulationExchange
 	var lan bool
-	ready := online && state.TXKnown && !state.TX && !state.PowerPending && !state.PoweredOff && state.Tuner != 2
+	powerPaused := state.PowerPending || state.PoweredOff
+	ready := online && state.ModeKnown && state.TXKnown && !state.TX && !powerPaused && state.Tuner != 2
 	switch a.settings.connection() {
 	case connectionLocal:
 		if a.ptt.Connected() {
@@ -49,37 +68,39 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 		if client := a.radio.remoteIP; client != nil {
 			ip := client.Snapshot()
 			link, exchange, lan = client, client.ModulationExchange, !ip.USBBridge
-			ready = ready && ip.Ready && !ip.Tuning && !ip.ChangingMode && !ip.Standby
+			powerPaused = ip.Connecting || ip.PowerPending || ip.Standby
+			ready = ready && ip.Ready && !powerPaused && !ip.Tuning && !ip.ChangingMode
 		}
 	}
-	if link != m.link {
+	if link != m.link || powerPaused && !m.powerPaused {
 		if m.cancel != nil {
 			m.cancel()
 		}
-		*m = modulationSetup{link: link, connectedAt: time.Now()}
+		*m = modulationSetup{link: link}
 	}
+	m.powerPaused = powerPaused
 	canReview := ready && !a.transmitting() && a.radio.swr.cancel == nil &&
 		a.presetOverwrite < 0 && !a.radio.confirmVFOEqualize
-	if link != nil && !m.checked {
+	now := time.Now()
+	settled := m.settled(now, canReview)
+	if link != nil && !m.checked && m.done == nil && !powerPaused {
 		switch {
 		case exchange == nil:
 			m.checked, m.visible = true, true
 			m.detail = "Activa CI-V o revisa DATA OFF MOD, DATA MOD y USB MOD Level en la emisora."
-		case !a.settings.isRemote() && !online && !a.transmitting() && time.Since(m.connectedAt) >= 5*time.Second:
-			m.checked, m.visible = true, true
-			m.detail = "La emisora no responde por CI-V. Revisa DATA OFF MOD, DATA MOD y USB MOD Level en la emisora."
-		case canReview:
-			m.checked, m.exchange, m.lan = true, exchange, lan
+		case settled:
+			m.exchange, m.lan = exchange, lan
 			if !a.settings.isRemote() && !isConfiguredRadioOutput(deviceName(a.txView.outputs, a.txView.outIndex), a.settings.Output) {
-				m.visible = true
+				m.checked, m.visible = true, true
 				m.detail = "No se ha identificado la salida USB de la emisora. Selecciónala en Audio → TX y vuelve a conectar para comprobar MOD Input."
 			} else {
+				m.attempts++
 				m.start(false)
 			}
 		}
 	}
 	var completed <-chan modulationResult
-	if canReview || m.applying {
+	if settled || m.applying {
 		completed = m.done
 	}
 	select {
@@ -95,6 +116,11 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 				m.detail = result.err.Error()
 			}
 		} else {
+			if result.err != nil && m.attempts < modulationReadAttempts {
+				m.readySince = now
+				return false
+			}
+			m.checked = true
 			m.changes = result.changes
 			m.visible = len(m.changes) != 0 || result.err != nil
 			m.detail = "La emisora recibirá los cambios indicados cuando pulses Aplicar."

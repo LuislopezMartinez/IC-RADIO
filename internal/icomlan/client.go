@@ -33,6 +33,7 @@ type State struct {
 	PowerPending, Standby             bool
 	USBBridge, BridgeSWR, BridgePower bool
 	OpusAudio                         bool
+	radioModel                        byte
 	standbyAllowedAt                  time.Time
 	Message                           string
 	modulation                        modulationSettings
@@ -178,7 +179,13 @@ func (c *Client) run(ctx context.Context, cfg Config) error {
 	if err := serial.handshake(ctx); err != nil {
 		return fmt.Errorf("puerto CI-V %d: %w", port, err)
 	}
-	stream := civStream{udpLink: serial, address: cfg.Address}
+	address := cfg.Address
+	if control.usbBridge {
+		// The bridge has a fixed network address, independent of the physical
+		// radio's USB address or the client's last direct-radio settings.
+		address = DefaultCIV
+	}
+	stream := civStream{udpLink: serial, address: address}
 	defer func() { _ = stream.openClose(0) }()
 	return c.poll(ctx, &control, &stream, cfg.WakeOnConnect)
 }
@@ -496,7 +503,11 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 				c.finishTune("La emisora no confirmó la frecuencia solicitada")
 				target = 0
 			}
-			if now.Sub(lastFrequency) > 5*time.Second {
+			frequencyTimeout := 5 * time.Second
+			if wakeOnConnect && !gotFrequency {
+				frequencyTimeout = 1200*time.Millisecond + civ.RadioWakeTimeout
+			}
+			if now.Sub(lastFrequency) > frequencyTimeout {
 				return errors.New("la emisora dejó de responder a la lectura de frecuencia CI-V")
 			}
 			if !gotFrequency && !triedAlternateOpen && now.Sub(lastFrequency) >= 1200*time.Millisecond {
@@ -582,6 +593,11 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			}
 			lastSeq, haveSeq = seq, true
 			replyAt := time.Now()
+			if model, ok := physicalRadioModel(reply); ok {
+				c.mu.Lock()
+				c.state.radioModel = model
+				c.mu.Unlock()
+			}
 			if pendingMod.reply != nil &&
 				(len(reply) > len(pendingMod.data) && bytes.HasPrefix(reply, pendingMod.data) ||
 					len(reply) == 1 && (reply[0] == 0xfa || reply[0] == 0xfb && pendingMod.write)) {

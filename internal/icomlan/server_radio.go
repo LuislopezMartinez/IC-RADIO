@@ -57,11 +57,8 @@ func (s *Server) sendCIV(session *bridgeSession, data []byte) {
 	_ = s.serial.tracked(packet)
 }
 
-func bridgeWrite(cmd []byte) bool {
-	if _, write := civ.BackupCommand(0x94, cmd); write {
-		return true
-	}
-	if len(cmd) > 4 && civ.ModulationCommand(cmd, true) {
+func bridgeWrite(model byte, cmd []byte) bool {
+	if _, write := civ.BackupCommand(model, cmd); write {
 		return true
 	}
 	readback := civ.NetworkReadback(cmd)
@@ -70,8 +67,8 @@ func bridgeWrite(cmd []byte) bool {
 }
 
 // Keep the bridge limited to the commands exposed by the IC-RADIO client.
-func bridgeSupported(cmd []byte) bool {
-	if allowed, _ := civ.BackupCommand(0x94, cmd); allowed {
+func bridgeSupported(model byte, cmd []byte) bool {
+	if allowed, _ := civ.BackupCommand(model, cmd); allowed {
 		return true
 	}
 	n := len(cmd)
@@ -109,7 +106,7 @@ func bridgeSupported(cmd []byte) bool {
 	case 0x19:
 		return n == 2 && cmd[1] == 0
 	case 0x1a:
-		return civ.ModulationCommand(cmd, true) || n >= 2 && (cmd[1] == 1 && n == 4 || cmd[1] == 3 && (n == 2 || n == 3))
+		return n >= 2 && (cmd[1] == 1 && n == 4 || cmd[1] == 3 && (n == 2 || n == 3))
 	case 0x1c:
 		return n == 2 && cmd[1] <= 1 || n == 3 && cmd[1] == 1 && cmd[2] <= 2
 	case 0x21:
@@ -191,16 +188,16 @@ func (s *Server) localCIV(session *bridgeSession, cmd []byte) []byte {
 			}
 			return []byte{0xfa}
 		}
-	case !bridgeSupported(cmd):
+	case !bridgeSupported(session.radioModel, cmd):
 		if cmd[0] == 0x1a && len(cmd) >= 2 && cmd[1] == 5 {
-			// Network-only settings have no corresponding setting on the USB radio.
+			// Leave unsupported settings unanswered during normal telemetry.
 			return []byte{}
 		}
 		return []byte{0xfa}
-	case bridgeWrite(cmd):
+	case bridgeWrite(session.radioModel, cmd):
 		state := s.cfg.Radio.Snapshot()
-		_, backupWrite := civ.BackupCommand(0x94, cmd)
-		if (backupWrite || civ.ModulationCommand(cmd, true)) &&
+		_, backupWrite := civ.BackupCommand(session.radioModel, cmd)
+		if backupWrite &&
 			(!state.TXKnown || time.Since(state.TXAt) >= time.Second || state.PoweredOff ||
 				state.Tuner == 2 || !session.txStarted.IsZero()) {
 			return []byte{0xfa}

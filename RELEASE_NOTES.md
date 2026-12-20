@@ -1,14 +1,13 @@
-# IC-RADIO v0.23.3 | Icom IC-7300 / IC-7300MK2
+# IC-RADIO v0.23.4 | Icom IC-7300 / IC-7300MK2
 
 ## Novedades
 
-- **CFG → Copia emisora** guarda en JSON una copia parcial de las memorias, la modulación, los filtros y los ajustes de recepción compatibles por Local USB o Remote-IP. La restauración muestra los cambios y permite elegir categorías antes de escribir en la emisora en RX. Los ajustes de red, la dirección CI-V y la calibración quedan fuera.
-- **PTT en Remote-IP** distingue la preparación de TX, la confirmación de TX y la vuelta a RX. Escape solicita RX y mantiene abierta la consola.
-- **Potencia en Remote-IP.** La barra y el medidor analógico comparten una lectura suavizada de Po. Si caduca, se muestra como no disponible. El ajuste de RF permanece visible mientras se transmite.
-- **Audio TX en Remote-IP.** Un búfer corto reduce los descartes cuando el envío se ocupa. La ganancia se conserva.
-- El servidor incluido amplía los comandos compatibles con la copia parcial de una IC-7300 clásica. Actualiza el cliente y el servidor para usar esa función a través del puente.
+- La consola del servidor separa los parámetros del enlace USB con la emisora de los del enlace Remote-IP con IC-RADIO. Indica que el servidor escucha en la dirección CI-V virtual B6h y muestra las IP, los puertos UDP y el usuario que se usan en CFG.
+- IC-RADIO reconoce el puente del servidor y usa su dirección virtual B6h automáticamente. Puedes conservar la dirección CI-V física configurada en la emisora.
+- El servidor distingue una IC-7300 de una IC-7300MK2 conectada por USB para consultar los ajustes de modulación y copia parcial que corresponden a cada modelo.
+- La comprobación de modulación espera a que la radio responda al salir de standby antes de mostrar un aviso. Cualquier ajuste automático sigue requiriendo confirmación.
 
 ## Descargas
 
-- **Windows x64.** Extrae IC-RADIO-Windows-x64-v0.23.3.zip y ejecuta ic-radio.exe. Conserva la carpeta runtime junto a los ejecutables. También puedes usar **CFG → Actualizaciones**.
-- **Android.** Sigue disponible el APK de depuración de **IC-RADIO Android 0.5.1**.
+- **Windows x64.** Extrae IC-RADIO-Windows-x64-v0.23.4.zip y conserva la carpeta runtime junto a los ejecutables. Actualiza tanto el cliente como el servidor si usas Remote-IP a través del puente.
+- **Android.** Se mantiene IC-RADIO Android 0.5.1.
