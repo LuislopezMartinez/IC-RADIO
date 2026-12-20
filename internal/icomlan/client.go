@@ -262,6 +262,7 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 	var lastPTTPoll time.Time
 	var lastPTTReply time.Time
 	var lastBridgeTelemetry time.Time
+	var lastBridgeFilterProbe time.Time
 	var pendingCommand []byte
 	var pendingMod modulationRequest
 	var modDeadline time.Time
@@ -482,6 +483,16 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 					lastBridgeTelemetry = now
 				}
 				var command []byte
+				if control.usbBridge && !state.TX && now.Sub(lastBridgeFilterProbe) >= 500*time.Millisecond {
+					filter := c.controls.Snapshot().IF
+					if filter.SSB() && filter.WidthAt.IsZero() {
+						lastBridgeFilterProbe = now
+						if err := stream.command(0x1a, 3); err != nil {
+							return err
+						}
+						continue
+					}
+				}
 				switch {
 				case state.TX:
 					switch meterIndex % 4 {

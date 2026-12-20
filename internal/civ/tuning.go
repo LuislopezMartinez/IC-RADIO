@@ -10,21 +10,53 @@ func isTuningChange(command byte) bool {
 
 // EffectiveTuning returns zero for any frequency that is not confirmed.
 func (s State) EffectiveTuning(now time.Time) (rx, tx int64) {
+	return s.tuningFrequencies(func(at time.Time) bool {
+		return !at.IsZero() && now.Sub(at) < 3*time.Second
+	})
+}
+
+// DisplayTuning retains confirmed inputs across delayed polls. It is not
+// used to validate writes or the transmitter state.
+func (s State) DisplayTuning(now time.Time) (rx, tx int64, rxDelayed, txDelayed bool) {
+	if s.VFOKnown {
+		if s.FrequencyAt.Before(s.VFOAt) {
+			return 0, 0, false, false
+		}
+		if s.Tuning.OtherVFOAt.Before(s.VFOAt) {
+			s.Tuning.OtherVFOAt = time.Time{}
+		}
+		if s.Tuning.RITAt.Before(s.VFOAt) {
+			s.Tuning.RITAt = time.Time{}
+		}
+		if s.Tuning.DeltaTXAt.Before(s.VFOAt) {
+			s.Tuning.DeltaTXAt = time.Time{}
+		}
+		if s.Tuning.OffsetAt.Before(s.VFOAt) {
+			s.Tuning.OffsetAt = time.Time{}
+		}
+	}
+	rx, tx = s.tuningFrequencies(func(at time.Time) bool { return !at.IsZero() })
+	recentRX, recentTX := s.tuningFrequencies(func(at time.Time) bool {
+		return !at.IsZero() && now.Sub(at) < 6*time.Second
+	})
+	return rx, tx, rx > 0 && recentRX == 0, tx > 0 && recentTX == 0
+}
+
+func (s State) tuningFrequencies(known func(time.Time) bool) (rx, tx int64) {
 	t := s.Tuning
-	fresh := func(at time.Time) bool { return !at.IsZero() && now.Sub(at) < 3*time.Second }
-	if !fresh(s.FrequencyAt) || s.TX {
+	if !known(s.FrequencyAt) || s.TX {
 		return 0, 0
 	}
-	if fresh(t.RITAt) && (!t.RIT || fresh(t.OffsetAt)) {
+	if known(t.RITAt) && (!t.RIT || known(t.OffsetAt)) {
 		rx = s.Frequency
 		if t.RIT {
 			rx += int64(t.Offset)
 		}
 	}
-	if fresh(s.SplitAt) && fresh(t.DeltaTXAt) && (!t.DeltaTX || fresh(t.OffsetAt)) {
+	if known(s.SplitAt) && known(t.DeltaTXAt) && (!t.DeltaTX || known(t.OffsetAt)) {
 		tx = s.Frequency
 		if s.Split {
-			if !fresh(t.OtherVFOAt) {
+			if !known(t.OtherVFOAt) {
 				return rx, 0
 			}
 			tx = t.OtherVFO

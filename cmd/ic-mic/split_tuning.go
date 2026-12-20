@@ -212,19 +212,23 @@ func (r *radioPanel) drawSplitTuning(state civ.State, online, transmitting, brid
 	rx, exact := r.shownFrequency(state, online, now)
 	if online {
 		effectiveRX, effectiveTX := state.EffectiveTuning(now)
+		var txDelayed bool
 		if state.TX {
-			r.drawTuningFrequencies(state, r.lastRXHz, r.lastTXHz, true)
+			r.drawTuningFrequencies(state, r.lastRXHz, r.lastTXHz, true, false)
 			return
 		}
+		if bridge {
+			effectiveRX, effectiveTX, _, txDelayed = state.DisplayTuning(now)
+		}
 		r.lastRXHz, r.lastTXHz = effectiveRX, effectiveTX
-		r.drawTuningFrequencies(state, rx, effectiveTX, exact)
+		r.drawTuningFrequencies(state, rx, effectiveTX, exact, txDelayed)
 	} else {
 		r.lastRXHz, r.lastTXHz = 0, 0
-		r.drawTuningFrequencies(civ.State{}, rx, 0, false)
+		r.drawTuningFrequencies(civ.State{}, rx, 0, false, false)
 	}
 }
 
-func (r *radioPanel) drawTuningFrequencies(state civ.State, rx, tx int64, exact bool) {
+func (r *radioPanel) drawTuningFrequencies(state civ.State, rx, tx int64, exact, txDelayed bool) {
 	rxLabel, txLabel := tuningLabels(state)
 	drawText(rxLabel, 548, 115, 17, color.green)
 	drawText(txLabel, 548, 170, 17, color.amber)
@@ -249,12 +253,16 @@ func (r *radioPanel) drawTuningFrequencies(state civ.State, rx, tx int64, exact 
 		drawCenteredFitted("—", rl.NewRectangle(604, 101, 271, 49), 39, color.muted)
 	}
 	txText := "—"
+	txShade := color.amber
 	if r.editing && r.editTX {
 		txText = r.input + "_"
 	} else if tx > 0 {
 		txText = fmt.Sprintf("%d.%03d.%03d MHz", tx/1000000, tx/1000%1000, tx%1000)
+		if txDelayed {
+			txShade = mix(color.amber, color.muted, .45)
+		}
 	}
-	drawCenteredFitted(txText, rl.NewRectangle(604, 161, 271, 36), 27, color.amber)
+	drawCenteredFitted(txText, rl.NewRectangle(604, 161, 271, 36), 27, txShade)
 }
 
 func splitFrequencyGlyphs(hz int64) []frequencyGlyph {
@@ -290,7 +298,7 @@ func nearestSplitDigit(hz int64, x float32) int64 {
 	return step
 }
 
-func drawSplitMarkers(graph, waterfall rl.Rectangle, sweep civ.Sweep, state civ.State, rx, confirmedRX, tx int64) {
+func drawSplitMarkers(graph, waterfall rl.Rectangle, sweep civ.Sweep, state civ.State, rx, confirmedRX, tx int64, txDelayed bool) {
 	if rx >= sweep.Low && rx <= sweep.High && rx > 0 {
 		x := rfFrequencyX(waterfall, sweep, rx)
 		rl.DrawLineEx(rl.NewVector2(x, waterfall.Y), rl.NewVector2(x, waterfall.Y+waterfall.Height), 1, color.green)
@@ -298,15 +306,19 @@ func drawSplitMarkers(graph, waterfall rl.Rectangle, sweep civ.Sweep, state civ.
 	if tx <= 0 || tx < sweep.Low || tx > sweep.High || !state.Split && (confirmedRX == 0 || tx == confirmedRX) {
 		return
 	}
+	shade := color.amber
+	if txDelayed {
+		shade = mix(shade, color.muted, .45)
+	}
 	for _, area := range [...]rl.Rectangle{graph, waterfall} {
 		x := rfFrequencyX(area, sweep, tx)
 		for y := area.Y; y < area.Y+area.Height; y += 13 {
-			rl.DrawLineEx(rl.NewVector2(x, y), rl.NewVector2(x, min(y+8, area.Y+area.Height)), 2, color.amber)
+			rl.DrawLineEx(rl.NewVector2(x, y), rl.NewVector2(x, min(y+8, area.Y+area.Height)), 2, shade)
 		}
 	}
 	_, label := tuningLabels(state)
 	x := rfFrequencyX(graph, sweep, tx)
 	tag := rl.NewRectangle(max(graph.X, min(x-30, graph.X+graph.Width-60)), graph.Y+4, 60, 24)
-	drawConsolePanel(tag, color.amber)
-	drawConsoleText(semiboldFont, label, tag, 15, color.amber)
+	drawConsolePanel(tag, shade)
+	drawConsoleText(semiboldFont, label, tag, 15, shade)
 }

@@ -161,15 +161,34 @@ func (a *app) updateFilterEdge(mouse rl.Vector2, state civ.State, available bool
 	return true
 }
 
-func (r *radioPanel) drawFilterEdge(state civ.State, rx int64, mouse rl.Vector2) {
+func fftFilterVisible(state civ.State, now time.Time, bridge bool) (visible, delayed bool) {
+	f := state.IF
+	if !bridge {
+		return widthAvailable(f, now), false
+	}
+	if !f.SSB() || f.WidthAt.IsZero() ||
+		(state.VFOKnown && (f.ModeAt.Before(state.VFOAt) || f.WidthAt.Before(state.VFOAt))) {
+		return false, false
+	}
+	return true, now.Sub(f.ModeAt) >= 6*time.Second || now.Sub(f.WidthAt) >= 6*time.Second
+}
+
+func (r *radioPanel) drawFilterEdge(state civ.State, rx int64, mouse rl.Vector2, bridge, rxDelayed bool) {
 	now := time.Now()
 	f, sweep := state.IF, state.Sweep
-	if rx <= 0 || !widthAvailable(f, now) {
+	visible, delayed := fftFilterVisible(state, now, bridge)
+	if rx <= 0 || !visible {
 		return
+	}
+	delayed = delayed || rxDelayed
+	editable := !bridge || widthAvailable(f, now)
+	if bridge {
+		confirmedRX, _ := state.EffectiveTuning(now)
+		editable = editable && confirmedRX > 0
 	}
 	drag := r.ifFilter.drag
 	width := f.WidthHz
-	dragging := drag.active && sameFilterSlot(drag.base, f) && drag.rx == rx
+	dragging := editable && drag.active && sameFilterSlot(drag.base, f) && drag.rx == rx
 	if dragging {
 		width = drag.width
 	}
@@ -178,21 +197,25 @@ func (r *radioPanel) drawFilterEdge(state civ.State, rx int64, mouse rl.Vector2)
 		return
 	}
 	graph := rfGraph()
+	fillAlpha, edgeAlpha := float32(.065), float32(.35)
+	if delayed {
+		fillAlpha, edgeAlpha = .04, .20
+	}
 	for _, area := range [...]rl.Rectangle{graph, rfWaterfall()} {
 		left := rfFrequencyX(area, sweep, max(lo, sweep.Low))
 		right := rfFrequencyX(area, sweep, min(hi, sweep.High))
-		rl.DrawRectangleRec(rl.NewRectangle(left, area.Y, right-left, area.Height), rl.Fade(color.green, .065))
+		rl.DrawRectangleRec(rl.NewRectangle(left, area.Y, right-left, area.Height), rl.Fade(color.green, fillAlpha))
 	}
 	edge := filterOuterEdge(rx, f, width)
 	if edge >= sweep.Low && edge <= sweep.High {
 		x := rfFrequencyX(graph, sweep, edge)
-		shade := rl.Fade(color.green, .35)
-		if dragging || filterEdgeHit(mouse, graph, x) {
+		shade := rl.Fade(color.green, edgeAlpha)
+		if dragging || editable && filterEdgeHit(mouse, graph, x) {
 			shade = color.green
 		}
 		rl.DrawLineEx(rl.NewVector2(x, graph.Y), rl.NewVector2(x, graph.Y+graph.Height), 1, shade)
 	}
-	if dragging || now.Before(drag.until) && sameFilterSlot(drag.base, f) && drag.rx == rx {
+	if dragging || editable && now.Before(drag.until) && sameFilterSlot(drag.base, f) && drag.rx == rx {
 		x := rfFrequencyX(graph, sweep, rx)
 		const boxWidth = 160
 		box := rl.NewRectangle(max(graph.X, min(x+8, graph.X+graph.Width-boxWidth)), graph.Y+7, boxWidth, 27)

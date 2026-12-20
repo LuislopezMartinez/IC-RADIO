@@ -53,3 +53,28 @@ func TestTuningWriteReadbacks(t *testing.T) {
 		}
 	}
 }
+
+func TestDisplayTuningRetainsConfirmedBridgeInputs(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-8 * time.Second)
+	state := State{
+		Frequency: 7100000, FrequencyAt: now, Split: true, SplitAt: old,
+		Tuning: TuningState{RIT: true, RITAt: old, DeltaTXAt: old, Offset: 150, OffsetAt: old,
+			OtherVFO: 7200000, OtherVFOAt: old},
+	}
+	if rx, tx := state.EffectiveTuning(now); rx != 0 || tx != 0 {
+		t.Fatalf("stale inputs became valid for commands: RX %d TX %d", rx, tx)
+	}
+	if rx, tx, rxDelayed, txDelayed := state.DisplayTuning(now); rx != 7100150 || tx != 7200000 || !rxDelayed || !txDelayed {
+		t.Fatalf("display tuning: RX %d (%v), TX %d (%v)", rx, rxDelayed, tx, txDelayed)
+	}
+	state.VFOAt, state.VFOKnown = now.Add(-time.Second), true
+	state.Tuning.RITAt, state.Tuning.DeltaTXAt, state.Tuning.OffsetAt = now, now, now
+	if rx, tx, _, _ := state.DisplayTuning(now); rx != 7100150 || tx != 0 {
+		t.Fatalf("retained the other frequency across a VFO change: RX %d TX %d", rx, tx)
+	}
+	state.Split, state.SplitAt = false, now
+	if _, tx, _, delayed := state.DisplayTuning(now); tx != 7100000 || delayed {
+		t.Fatalf("did not apply the confirmed split change: TX %d (%v)", tx, delayed)
+	}
+}

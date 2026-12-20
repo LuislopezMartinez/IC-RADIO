@@ -1325,15 +1325,19 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online, bridge bo
 	}
 	hz, exact := r.shownFrequency(state, online, now)
 	confirmedRX, tx := state.EffectiveTuning(now)
+	var rxDelayed, txDelayed bool
+	if bridge {
+		confirmedRX, tx, rxDelayed, txDelayed = state.DisplayTuning(now)
+	}
 	rx := confirmedRX
 	cursor := r.wheel.cursorFrequency(hz, now)
 	if r.wheel.target != 0 {
 		rx = cursor
 	}
-	r.drawFilterEdge(state, rx, mouse)
+	r.drawFilterEdge(state, rx, mouse, bridge, rxDelayed)
 	a.drawBandCoverage(graph, waterfall, sweep, state, hz, cursor, exact)
 	r.swr.overlay(graph, sweep)
-	drawSplitMarkers(graph, waterfall, sweep, state, rx, confirmedRX, tx)
+	drawSplitMarkers(graph, waterfall, sweep, state, rx, confirmedRX, tx, txDelayed)
 	r.drawClusterLabels(state, mouse)
 }
 

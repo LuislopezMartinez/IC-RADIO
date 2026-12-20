@@ -1,12 +1,12 @@
-# IC-RADIO v0.23.5 | Icom IC-7300 / IC-7300MK2
+# IC-RADIO v0.23.6 | Icom IC-7300 / IC-7300MK2
 
 ## Novedades
 
-- En **Remote-IP a través del servidor**, los indicadores conservan el último ajuste confirmado mientras se actualizan por red. Esto reduce el parpadeo de controles como SPLIT, RIT, AGC, filtros y potencia.
-- El puente agrupa consultas repetidas, da prioridad a los cambios del operador y consulta con más frecuencia el estado RX/TX de la emisora por USB.
-- El PTT distingue entre una falta de confirmación CI-V y una interrupción de audio. En la prueba automatizada se mantuvo el audio TX, se interrumpió la confirmación CI-V y el puente devolvió la emisora simulada a RX.
+- En **Remote-IP a través del servidor**, la frecuencia TX y el sombreado del ancho de filtro en el FFT mantienen el último valor confirmado si se retrasa una lectura CI-V. Tras seis segundos sin refrescarse, esos indicadores se atenúan.
+- Al cambiar de VFO, modo o filtro se espera la lectura correspondiente antes de dibujar el nuevo estado. El cliente da prioridad a la consulta del ancho de un filtro SSB recién seleccionado.
+- El diseño, el USB local, la conexión directa a la MK2 y las comprobaciones de seguridad del PTT conservan su comportamiento.
 
 ## Instalación
 
-- **Windows x64.** Usa **CFG → Actualizaciones** o descarga el ZIP. Para probar las mejoras por Tailscale, actualiza el cliente remoto y el servidor del PC conectado a la emisora. Si el servidor está abierto, ciérralo antes de actualizar y vuelve a iniciarlo después.
+- **Windows x64.** Usa **CFG → Actualizaciones** o descarga el ZIP. Para probar estas mejoras por Tailscale, basta con actualizar el cliente si el servidor ya está en la v0.23.5.
 - **Android.** Se mantiene IC-RADIO Android 0.5.1.
