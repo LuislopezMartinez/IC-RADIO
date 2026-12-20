@@ -117,7 +117,7 @@ type Session struct {
 	meter                 atomic.Uint32
 	swrMeter              atomic.Bool
 	remotePTT             atomic.Bool
-	bridgePTTPoll         atomic.Bool
+	bridgePolling         atomic.Bool
 	remotePTTReleaseUntil atomic.Int64
 	mu                    sync.RWMutex
 	state                 State
@@ -276,7 +276,7 @@ func (s *Session) SetPower(level int) bool {
 
 func (s *Session) MeasureSWR(active bool) { s.swrMeter.Store(active) }
 
-func (s *Session) EnableBridgePTTPoll() { s.bridgePTTPoll.Store(true) }
+func (s *Session) EnableBridgePolling() { s.bridgePolling.Store(true) }
 
 func (s *Session) ConfirmRemotePTT(active bool) {
 	if !active {
@@ -327,6 +327,7 @@ func (s *Session) run(port Port) {
 	var txScope TXScopeMode
 	var sentAt, enableAt time.Time
 	var lastPTTProbe time.Time
+	var lastBridgeFrequencyProbe time.Time
 	var outstanding, readback []byte
 	var bridge exchange
 	var answered bool
@@ -370,11 +371,14 @@ func (s *Session) run(port Port) {
 			bridge = exchange{}
 			state := s.Snapshot()
 			live := now.Sub(state.LastReply) < 2*time.Second
-			priorityPTT := s.bridgePTTPoll.Load() && live && !state.PowerPending && !state.PoweredOff &&
-				!s.swrMeter.Load() && now.Sub(lastPTTProbe) >= 200*time.Millisecond &&
+			bridgePolling := s.bridgePolling.Load() && !state.PowerPending && !state.PoweredOff && !s.swrMeter.Load()
+			priorityPTT := bridgePolling && live && now.Sub(lastPTTProbe) >= 200*time.Millisecond &&
 				now.Sub(state.TXAt) >= 200*time.Millisecond
+			priorityFrequency := bridgePolling && state.TXKnown && state.TX &&
+				now.Sub(state.FrequencyAt) >= 400*time.Millisecond &&
+				now.Sub(lastBridgeFrequencyProbe) >= 400*time.Millisecond
 			exchanges := s.exchange
-			if priorityPTT {
+			if priorityPTT || priorityFrequency {
 				exchanges = nil
 			}
 			var cmd []byte
@@ -426,6 +430,10 @@ func (s *Session) run(port Port) {
 			if cmd == nil && priorityPTT {
 				cmd = []byte{0x1c, 0}
 				lastPTTProbe = now
+			}
+			if cmd == nil && priorityFrequency {
+				cmd = []byte{0x03}
+				lastBridgeFrequencyProbe = now
 			}
 			if cmd == nil && live && !state.PowerPending && !state.PoweredOff && !s.swrMeter.Load() {
 				cmd = txScope.Command(state, now)

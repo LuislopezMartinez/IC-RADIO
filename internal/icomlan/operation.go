@@ -31,10 +31,23 @@ func (o Operation) liveState(state civ.State) civ.State {
 	if !lan.Ready {
 		return civ.State{Error: lan.Message}
 	}
-	state.LastReply = lan.FrequencyAt
+	if lan.USBBridge {
+		state.LastReply = bridgeCIVAt(state, lan)
+	} else {
+		state.LastReply = lan.FrequencyAt
+	}
 	state.PowerPending = lan.PowerPending
 	state.TXKnown = lan.TXKnown && time.Since(state.TXAt) < time.Second
 	return state
+}
+
+// Only decoded radio replies and spectrum frames count as CI-V activity.
+// UDP keepalives and acknowledgements alone cannot keep the radio online.
+func bridgeCIVAt(radio civ.State, lan State) time.Time {
+	if lan.Sweep.At.After(radio.LastReply) {
+		return lan.Sweep.At
+	}
+	return radio.LastReply
 }
 
 func (c *Client) queueControl(command []byte) bool {

@@ -16,14 +16,15 @@ import (
 )
 
 type bridgeTestRadio struct {
-	mu        sync.Mutex
-	frequency int64
-	mode      byte
-	tx        bool
-	hideTX    bool
-	off       bool
-	modSource byte
-	model     byte
+	mu            sync.Mutex
+	frequency     int64
+	mode          byte
+	tx            bool
+	hideTX        bool
+	hideFrequency bool
+	off           bool
+	modSource     byte
+	model         byte
 }
 
 func (r *bridgeTestRadio) SetRadioPower(on bool) bool {
@@ -37,9 +38,14 @@ func (r *bridgeTestRadio) Snapshot() civ.State {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := time.Now()
+	frequencyAt := now
 	sweep := civ.Sweep{Low: r.frequency - 5000, High: r.frequency + 5000, Center: r.frequency, At: now}
 	sweep.Levels[3] = 92
-	return civ.State{Frequency: r.frequency, FrequencyAt: now, TXKnown: !r.tx || !r.hideTX, TX: r.tx, TXAt: now,
+	if r.hideFrequency {
+		frequencyAt = time.Time{}
+		sweep = civ.Sweep{}
+	}
+	return civ.State{Frequency: r.frequency, FrequencyAt: frequencyAt, TXKnown: !r.tx || !r.hideTX, TX: r.tx, TXAt: now,
 		PoweredOff: r.off, Sweep: sweep, TXSweep: sweep}
 }
 
@@ -282,6 +288,22 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool, model byte) 
 			t.Fatal("sin audio antes de simular la pérdida de confirmación")
 		}
 		radio.mu.Lock()
+		radio.hideFrequency = true
+		radio.mu.Unlock()
+		select {
+		case err := <-lossDone:
+			t.Fatalf("se cortó TX mientras seguía llegando CI-V sin frecuencia: %v", err)
+		case <-time.After(5500 * time.Millisecond):
+		}
+		if state := c.Operation().Snapshot(); !state.TXKnown || !state.TX ||
+			time.Since(state.LastReply) >= time.Second || time.Since(state.FrequencyAt) < 5*time.Second {
+			t.Fatal("el enlace CI-V no siguió activo durante la pérdida de lecturas de frecuencia")
+		}
+		radio.mu.Lock()
+		radio.hideFrequency = false
+		radio.mu.Unlock()
+		awaitTestState(t, c, nil, func(s State) bool { return s.TX && time.Since(s.FrequencyAt) < time.Second })
+		radio.mu.Lock()
 		radio.hideTX = true
 		radio.mu.Unlock()
 		select {
@@ -293,6 +315,25 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool, model byte) 
 			t.Fatal("el PTT no volvió a RX tras perder CI-V")
 		}
 		cancelLoss()
+		radio.mu.Lock()
+		radio.hideTX = false
+		radio.mu.Unlock()
+
+		silentBlocks := make(chan []byte, 2)
+		silentBlocks <- pcm
+		silentBlocks <- pcm
+		silentDone := make(chan error, 1)
+		go func() { silentDone <- c.Transmit(serverCtx, silentBlocks) }()
+		awaitTestState(t, c, nil, func(s State) bool { return s.TX })
+		select {
+		case err := <-silentDone:
+			if err == nil || err.Error() != "se interrumpió el audio TX del micrófono" ||
+				radio.Snapshot().TX || !c.Snapshot().Ready {
+				t.Fatalf("corte de audio: error %v, TX físico %v, conectado %v", err, radio.Snapshot().TX, c.Snapshot().Ready)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("el PTT no volvió a RX tras perder el audio")
+		}
 	}
 	awaitTestState(t, c, nil, func(s State) bool { return s.BridgeSWR && s.BridgePower && !s.TX })
 	for _, count := range []int{3, 5} {

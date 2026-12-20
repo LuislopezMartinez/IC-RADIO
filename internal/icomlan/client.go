@@ -545,7 +545,11 @@ func (c *Client) poll(ctx context.Context, control *controlSession, stream *civS
 			if wakeOnConnect && !gotFrequency {
 				frequencyTimeout = 1200*time.Millisecond + civ.RadioWakeTimeout
 			}
-			if now.Sub(lastFrequency) > frequencyTimeout {
+			if control.usbBridge && gotFrequency {
+				if now.Sub(bridgeCIVAt(c.controls.Snapshot(), c.Snapshot())) > frequencyTimeout {
+					return errors.New("el servidor dejó de recibir datos CI-V de la emisora")
+				}
+			} else if now.Sub(lastFrequency) > frequencyTimeout {
 				return errors.New("la emisora dejó de responder a la lectura de frecuencia CI-V")
 			}
 			if !gotFrequency && !triedAlternateOpen && now.Sub(lastFrequency) >= 1200*time.Millisecond {

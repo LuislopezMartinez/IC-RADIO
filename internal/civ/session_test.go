@@ -23,9 +23,10 @@ func TestBridgeExchangeUsesThePhysicalSerialAddress(t *testing.T) {
 
 // powerTestPort simulates a radio whose USB serial port stays open in standby.
 type powerTestPort struct {
-	on    bool
-	reply []byte
-	wakes int
+	on           bool
+	transmitting bool
+	reply        []byte
+	wakes        int
 }
 
 func (p *powerTestPort) SetReadTimeout(time.Duration) error { return nil }
@@ -52,11 +53,37 @@ func (p *powerTestPort) Write(frame []byte) (int, error) {
 		reply = []byte{0x03, 0, 0x50, 0x10, 7, 0}
 	case p.on && bytes.Equal(data, []byte{0x1c, 0}):
 		reply = []byte{0x1c, 0, 0}
+		if p.transmitting {
+			reply[2] = 1
+		}
 	}
 	if reply != nil {
 		p.reply = append(append([]byte{0xfe, 0xfe, 0xe0, 0x94}, reply...), 0xfd)
 	}
 	return len(frame), nil
+}
+
+func TestBridgePollsUSBFrequencyDuringTX(t *testing.T) {
+	s, err := Start(&powerTestPort{on: true, transmitting: true}, 0x94)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.EnableBridgePolling()
+	deadline := time.Now().Add(2 * time.Second)
+	var firstTXFrequency time.Time
+	for time.Now().Before(deadline) {
+		state := s.Snapshot()
+		if state.TX && state.FrequencyAt.After(state.TXSince) {
+			if firstTXFrequency.IsZero() {
+				firstTXFrequency = state.FrequencyAt
+			} else if state.FrequencyAt.After(firstTXFrequency) {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the USB bridge did not continue polling frequency during TX")
 }
 
 func TestEnsureRadioOnProbesBeforeWake(t *testing.T) {

@@ -128,7 +128,7 @@ func serveRadio(parent context.Context, cfg *configuration, civAddress byte, lin
 		return fmt.Errorf("%w: %v", errOpenRadio, err)
 	}
 	if !legacy {
-		radio.EnableBridgePTTPoll()
+		radio.EnableBridgePolling()
 	}
 	var audioHandler http.Handler
 	audio := &remote.RXAudio{}
