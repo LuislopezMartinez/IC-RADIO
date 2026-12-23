@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"math"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -244,6 +245,14 @@ func (a *app) remoteAudioSelection(menu int) ([]audioio.Device, string) {
 			if a.settings.RemoteIPMobileTX {
 				name = androidMicrophone
 			}
+			if windowsAudioAvailable() {
+				for _, output := range a.remoteDevices(false) {
+					devices = append(devices, audioio.Device{Name: windowsAudioPrefix + output.Name})
+				}
+			}
+			if output := a.remoteWindowsTXOutput(); output != "" {
+				name = windowsAudioPrefix + output
+			}
 		}
 		return devices, name
 	}
@@ -310,10 +319,16 @@ func (a *app) updateRemoteAudio(mouse rl.Vector2) bool {
 					a.message = "Vuelve a RX antes de cambiar de micrófono"
 					return true
 				}
+				windowsOutput := ""
 				if a.settings.connection() == connectionRemoteIP {
 					a.settings.RemoteIPMobileTX = name == androidMicrophone
+					windowsOutput, _ = strings.CutPrefix(name, windowsAudioPrefix)
+					a.settings.RemoteIPWindowsTXOutput = windowsOutput
+					if windowsOutput != "" {
+						a.settings.RemoteMonitor = false
+					}
 				}
-				if name != androidMicrophone {
+				if name != androidMicrophone && windowsOutput == "" {
 					a.settings.RemoteTXInput = name
 				}
 			}
@@ -331,7 +346,7 @@ func (a *app) drawRemoteAudioSelectors(mouse rl.Vector2) {
 		label, placeholder string
 	}{
 		{remoteOutputMenu, "ALTAVOCES RX", "Seleccionar altavoces o auriculares"},
-		{remoteInputMenu, "MICRÓFONO TX", "Seleccionar micrófono"},
+		{remoteInputMenu, "ENTRADA TX", "Seleccionar fuente de audio"},
 	} {
 		devices, saved := a.remoteAudioSelection(selector.menu)
 		index := remoteDeviceIndex(devices, saved)

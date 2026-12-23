@@ -16,7 +16,11 @@ func TestAndroidAudioChoicesFollowTheProfile(t *testing.T) {
 	a.settings.MobileTXInput = true
 	a.settings.RXFollowDefault = true
 	tx, selected := a.localAudioChoices(0)
-	if len(tx) != 2 || !tx[selected].mobile || !strings.Contains(tx[selected].label, "DESCONECTADO") {
+	wantTX := 2
+	if windowsAudioAvailable() {
+		wantTX++
+	}
+	if len(tx) != wantTX || !tx[selected].mobile || !strings.Contains(tx[selected].label, "DESCONECTADO") {
 		t.Fatalf("TX choices = %v, selected = %d", tx, selected)
 	}
 	if tx[1].mobile || tx[1].index != 0 {

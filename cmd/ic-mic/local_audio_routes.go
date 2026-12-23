@@ -6,6 +6,7 @@ const (
 )
 
 type localAudioChoice struct {
+	windowsOutput string
 	label         string
 	index         int
 	mobile        bool
@@ -58,10 +59,27 @@ func (a *app) localAudioChoices(selector int) ([]localAudioChoice, int) {
 		}
 		choices = append(choices, localAudioChoice{label: label, index: index})
 	}
+	if a.mode == "tx" && input && windowsAudioAvailable() {
+		for _, output := range a.outputs {
+			if isRadioUSBCodec(output.Name) {
+				continue
+			}
+			if a.settings.WindowsTXOutput == output.Name {
+				selected = len(choices)
+			}
+			choices = append(choices, localAudioChoice{
+				label: windowsAudioPrefix + output.Name, windowsOutput: output.Name,
+			})
+		}
+	}
 	return choices, selected
 }
 
 func (a *app) selectLocalAudio(selector int, choice localAudioChoice) {
+	if a.mode == "tx" && a.transmitting() && (choice.windowsOutput != "" || a.settings.WindowsTXOutput != "") {
+		a.message = "Vuelve a RX antes de cambiar la ruta de Audio de Windows"
+		return
+	}
 	if a.mobile.owner != nil || choice.mobile && a.transmitting() {
 		a.message = "Vuelve a RX antes de cambiar la ruta de audio Android."
 		return
@@ -69,8 +87,13 @@ func (a *app) selectLocalAudio(selector int, choice localAudioChoice) {
 	if selector == 0 {
 		if a.mode == "tx" {
 			a.settings.MobileTXInput = choice.mobile
+			a.settings.WindowsTXOutput = choice.windowsOutput
+			if choice.windowsOutput != "" && a.monitor != nil {
+				a.monitor.Stop()
+				a.settings.MonitorEnabled = false
+			}
 		}
-		if !choice.mobile {
+		if !choice.mobile && choice.windowsOutput == "" {
 			a.inIndex = choice.index
 		}
 	} else if a.mode == "rx" {
@@ -96,11 +119,16 @@ func (a *app) selectLocalAudio(selector int, choice localAudioChoice) {
 
 func (a *app) startAudioRoute() error {
 	a.localRXAudio.toMobile.Store(a.settings.MobileRXOutput)
+	if a.mode == "tx" {
+		a.stopLocalWindowsAudio()
+	}
 	switch {
 	case a.mode == "rx" && a.settings.MobileRXOutput:
 		return a.engine.StartCapture(a.inIndex)
 	case a.mode == "tx" && a.settings.MobileTXInput:
 		return a.engine.StartPlayback(a.outIndex, a.txSignal.fillMobileMic)
+	case a.mode == "tx" && a.settings.WindowsTXOutput != "":
+		return a.startLocalWindowsAudio()
 	default:
 		return a.engine.Start(a.inIndex, a.outIndex)
 	}

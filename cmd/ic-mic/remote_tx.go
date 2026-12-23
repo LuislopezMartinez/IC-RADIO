@@ -101,6 +101,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 	}
 	inputs := a.remoteDevices(true)
 	index := remoteDeviceIndex(inputs, a.settings.RemoteTXInput)
+	windowsOutput := a.remoteWindowsTXOutput()
 	var phone *mobile.Peer
 	if a.remoteIPUsesAndroid() {
 		phone = a.mobilePeer()
@@ -108,7 +109,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 			a.message = "Micrófono Android desconectado"
 			return false
 		}
-	} else if index < 0 {
+	} else if windowsOutput == "" && index < 0 {
 		a.message = "Selecciona un micrófono en la pestaña Audio"
 		return false
 	}
@@ -143,6 +144,8 @@ func (a *app) setRemoteTX(enabled bool) bool {
 	if phone != nil {
 		phone.ResetMic()
 		ready, stopMic = startRemoteAndroidMic(ctx, phone, process, blocks)
+	} else if windowsOutput != "" {
+		stopMic, err = openRemoteWindowsAudio(ctx, windowsOutput, process, blocks)
 	} else {
 		stopMic, err = openRemoteMic(inputs[index].Name, process, blocks)
 	}
@@ -151,7 +154,7 @@ func (a *app) setRemoteTX(enabled bool) bool {
 		sequencer.Stop()
 		processor.cancelFade()
 		a.resumeRemoteMicPreview()
-		a.message = "No se pudo abrir el micrófono: " + err.Error()
+		a.message = "No se pudo abrir la entrada TX: " + err.Error()
 		return false
 	}
 	tx.cancel, tx.done, tx.stopMic = cancel, make(chan error, 1), stopMic
@@ -240,6 +243,9 @@ func (a *app) toggleRemoteMonitor() {
 }
 
 func (a *app) startRemoteMonitor() error {
+	if a.remoteWindowsTXOutput() != "" {
+		return errors.New("MON no está disponible con Audio de Windows")
+	}
 	outputs := a.remoteDevices(false)
 	index := remoteDeviceIndex(outputs, a.settings.RemoteRXOutput)
 	if index < 0 {

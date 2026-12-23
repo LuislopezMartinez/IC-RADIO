@@ -140,6 +140,7 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 			}
 			a.stopRXMonitor()
 			a.txView.engine.Stop()
+			a.stopLocalWindowsAudio()
 			if a.monitor != nil {
 				a.monitor.Stop()
 			}

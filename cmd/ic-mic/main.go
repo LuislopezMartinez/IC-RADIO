@@ -237,62 +237,64 @@ func (p *testToneProcessor) resetSafety() {
 }
 
 type settings struct {
-	RFNoiseFloor     map[byte][2]rfNoiseProfile `json:"rf_noise_floor,omitempty"`
-	RFNoiseByBand    map[byte]rfNoiseProfile    `json:"rf_noise_floor_by_band,omitempty"`
-	SWRHistory       map[byte]swrSavedSweep     `json:"swr_history,omitempty"`
-	SWROverlay       bool                       `json:"swr_overlay,omitempty"`
-	CIVAddress       string                     `json:"civ_address"`
-	RemoteMode       bool                       `json:"remote_mode"`
-	ConnectionMode   connectionMode             `json:"connection_mode,omitempty"`
-	IcomLANHost      string                     `json:"icom_lan_host,omitempty"`
-	IcomLANPort      string                     `json:"icom_lan_port,omitempty"`
-	IcomLANUser      string                     `json:"icom_lan_user,omitempty"`
-	IcomLANSecret    []byte                     `json:"icom_lan_secret,omitempty"`
-	IcomLANAddress   string                     `json:"icom_lan_civ,omitempty"`
-	RemoteHost       string                     `json:"remote_host"`
-	RemotePort       string                     `json:"remote_port"`
-	RemoteRXOutput   string                     `json:"remote_rx_output,omitempty"`
-	RemoteTXInput    string                     `json:"remote_tx_input,omitempty"`
-	RemoteIPMobileTX bool                       `json:"remote_ip_mobile_tx,omitempty"`
-	RemoteIPMobileRX bool                       `json:"remote_ip_mobile_rx,omitempty"`
-	RemoteMonitor    bool                       `json:"remote_monitor_enabled,omitempty"`
-	MobileEnabled    bool                       `json:"mobile_enabled,omitempty"`
-	MobileKey        string                     `json:"mobile_key,omitempty"`
-	MobileTXInput    bool                       `json:"mobile_tx_input,omitempty"`
-	MobileRXOutput   bool                       `json:"mobile_rx_output,omitempty"`
-	DisableCIV       bool                       `json:"disable_civ"`
-	Version          int                        `json:"version"`
-	Input            string                     `json:"input"`
-	Output           string                     `json:"output"`
-	COM              string                     `json:"com"`
-	Config           audio.Config               `json:"dsp"`
-	FiltersEnabled   bool                       `json:"filters_enabled"`
-	GainEnabled      bool                       `json:"gain_enabled"`
-	PTTMode          string                     `json:"ptt_mode"`
-	PTTKey           int32                      `json:"ptt_key"`
-	PTTCtrl          bool                       `json:"ptt_ctrl"`
-	PTTAlt           bool                       `json:"ptt_alt"`
-	PTTShift         bool                       `json:"ptt_shift"`
-	RXInput          string                     `json:"rx_input"`
-	RXOutput         string                     `json:"rx_output"`
-	RXFollowDefault  bool                       `json:"rx_follow_default_output"`
-	RXConfig         audio.Config               `json:"rx_dsp"`
-	RXFilters        bool                       `json:"rx_filters_enabled"`
-	RXGain           bool                       `json:"rx_gain_enabled"`
-	RXEmphasis       bool                       `json:"rx_emphasis_enabled"`
-	RXEmphasisMode   string                     `json:"rx_emphasis_mode"`
-	RXEmphasisMix    float64                    `json:"rx_emphasis_amount"`
-	RXWDSP           wdsp.Config                `json:"rx_wdsp"`
-	TXActiveTab      int                        `json:"tx_active_tab"`
-	RXActiveTab      int                        `json:"rx_active_tab"`
-	MonitorEnabled   bool                       `json:"tx_monitor_enabled"`
-	AlwaysOnTop      bool                       `json:"always_on_top"`
-	USBDial          usbDialSettings            `json:"usb_dial"`
-	TestToneHz       float64                    `json:"test_tone_hz"`
-	TXFadeEnabled    bool                       `json:"tx_fade_enabled"`
-	TXFadeMS         float64                    `json:"tx_fade_ms"`
-	GlobalPresets    [3]globalPreset            `json:"global_presets"`
-	Signaling        signalingSettings          `json:"signaling"`
+	WindowsTXOutput         string                     `json:"windows_tx_output,omitempty"`
+	RemoteIPWindowsTXOutput string                     `json:"remote_ip_windows_tx_output,omitempty"`
+	RFNoiseFloor            map[byte][2]rfNoiseProfile `json:"rf_noise_floor,omitempty"`
+	RFNoiseByBand           map[byte]rfNoiseProfile    `json:"rf_noise_floor_by_band,omitempty"`
+	SWRHistory              map[byte]swrSavedSweep     `json:"swr_history,omitempty"`
+	SWROverlay              bool                       `json:"swr_overlay,omitempty"`
+	CIVAddress              string                     `json:"civ_address"`
+	RemoteMode              bool                       `json:"remote_mode"`
+	ConnectionMode          connectionMode             `json:"connection_mode,omitempty"`
+	IcomLANHost             string                     `json:"icom_lan_host,omitempty"`
+	IcomLANPort             string                     `json:"icom_lan_port,omitempty"`
+	IcomLANUser             string                     `json:"icom_lan_user,omitempty"`
+	IcomLANSecret           []byte                     `json:"icom_lan_secret,omitempty"`
+	IcomLANAddress          string                     `json:"icom_lan_civ,omitempty"`
+	RemoteHost              string                     `json:"remote_host"`
+	RemotePort              string                     `json:"remote_port"`
+	RemoteRXOutput          string                     `json:"remote_rx_output,omitempty"`
+	RemoteTXInput           string                     `json:"remote_tx_input,omitempty"`
+	RemoteIPMobileTX        bool                       `json:"remote_ip_mobile_tx,omitempty"`
+	RemoteIPMobileRX        bool                       `json:"remote_ip_mobile_rx,omitempty"`
+	RemoteMonitor           bool                       `json:"remote_monitor_enabled,omitempty"`
+	MobileEnabled           bool                       `json:"mobile_enabled,omitempty"`
+	MobileKey               string                     `json:"mobile_key,omitempty"`
+	MobileTXInput           bool                       `json:"mobile_tx_input,omitempty"`
+	MobileRXOutput          bool                       `json:"mobile_rx_output,omitempty"`
+	DisableCIV              bool                       `json:"disable_civ"`
+	Version                 int                        `json:"version"`
+	Input                   string                     `json:"input"`
+	Output                  string                     `json:"output"`
+	COM                     string                     `json:"com"`
+	Config                  audio.Config               `json:"dsp"`
+	FiltersEnabled          bool                       `json:"filters_enabled"`
+	GainEnabled             bool                       `json:"gain_enabled"`
+	PTTMode                 string                     `json:"ptt_mode"`
+	PTTKey                  int32                      `json:"ptt_key"`
+	PTTCtrl                 bool                       `json:"ptt_ctrl"`
+	PTTAlt                  bool                       `json:"ptt_alt"`
+	PTTShift                bool                       `json:"ptt_shift"`
+	RXInput                 string                     `json:"rx_input"`
+	RXOutput                string                     `json:"rx_output"`
+	RXFollowDefault         bool                       `json:"rx_follow_default_output"`
+	RXConfig                audio.Config               `json:"rx_dsp"`
+	RXFilters               bool                       `json:"rx_filters_enabled"`
+	RXGain                  bool                       `json:"rx_gain_enabled"`
+	RXEmphasis              bool                       `json:"rx_emphasis_enabled"`
+	RXEmphasisMode          string                     `json:"rx_emphasis_mode"`
+	RXEmphasisMix           float64                    `json:"rx_emphasis_amount"`
+	RXWDSP                  wdsp.Config                `json:"rx_wdsp"`
+	TXActiveTab             int                        `json:"tx_active_tab"`
+	RXActiveTab             int                        `json:"rx_active_tab"`
+	MonitorEnabled          bool                       `json:"tx_monitor_enabled"`
+	AlwaysOnTop             bool                       `json:"always_on_top"`
+	USBDial                 usbDialSettings            `json:"usb_dial"`
+	TestToneHz              float64                    `json:"test_tone_hz"`
+	TXFadeEnabled           bool                       `json:"tx_fade_enabled"`
+	TXFadeMS                float64                    `json:"tx_fade_ms"`
+	GlobalPresets           [3]globalPreset            `json:"global_presets"`
+	Signaling               signalingSettings          `json:"signaling"`
 }
 
 type globalPreset struct {
@@ -327,6 +329,7 @@ type viewState struct {
 }
 
 type app struct {
+	closeWindowsCapture     func()
 	usbDial                 usbDial
 	updates                 appUpdates
 	radio                   radioPanel
@@ -415,6 +418,7 @@ func main() {
 		}
 		_ = a.ptt.SetTX(false)
 		a.ptt.Close()
+		a.stopLocalWindowsAudio()
 		if a.txView.engine != nil {
 			a.txView.engine.Close()
 		} else {
@@ -591,7 +595,7 @@ func (a *app) refreshDevices() {
 	if a.settings.isRemote() {
 		return
 	}
-	if (len(a.inputs) > 0 || a.settings.MobileTXInput) && len(a.outputs) > 0 {
+	if (len(a.inputs) > 0 || a.settings.MobileTXInput || a.settings.WindowsTXOutput != "") && len(a.outputs) > 0 {
 		a.prepareTXPlayback()
 		if err := a.startAudioRoute(); err != nil {
 			a.message, a.radioState = err.Error(), stateError
@@ -667,6 +671,9 @@ func (a *app) stopRXMonitor() {
 }
 
 func (a *app) startOutputMonitor() error {
+	if a.settings.WindowsTXOutput != "" {
+		return fmt.Errorf("MON no está disponible con Audio de Windows")
+	}
 	if a.monitor == nil {
 		return fmt.Errorf("monitor engine unavailable")
 	}
@@ -798,6 +805,10 @@ func (a *app) setTX(enabled bool) bool {
 }
 
 func (a *app) setLocalTX(enabled bool) bool {
+	if enabled && a.settings.WindowsTXOutput != "" && a.closeWindowsCapture == nil {
+		a.message = "Audio de Windows no está disponible"
+		return false
+	}
 	if enabled && (a.radio.modulation.visible || a.updates.noticeOpen || a.radio.backup.done != nil) {
 		return false
 	}
@@ -1943,13 +1954,15 @@ func (a *app) draw(mouse rl.Vector2) {
 }
 
 func (a *app) drawLocalAudioSelectors(mouse rl.Vector2) {
-	inputLabel, outputLabel := "MICRÓFONO TX", "SALIDA A RADIO"
+	inputLabel, outputLabel := "ENTRADA TX", "SALIDA A RADIO"
 	if a.mode == "rx" {
 		inputLabel, outputLabel = "DESDE RADIO", "ALTAVOCES RX"
 	}
 	inputValue, outputValue := deviceName(a.inputs, a.inIndex), deviceName(a.outputs, a.outIndex)
 	if a.mode == "tx" && a.settings.MobileTXInput {
 		inputValue = a.mobileAudioLabel(androidMicrophone)
+	} else if a.mode == "tx" && a.settings.WindowsTXOutput != "" {
+		inputValue = windowsAudioPrefix + a.settings.WindowsTXOutput
 	}
 	if a.mode == "rx" && a.settings.MobileRXOutput {
 		outputValue = a.mobileAudioLabel(androidSpeaker)
@@ -1960,6 +1973,8 @@ func (a *app) drawLocalAudioSelectors(mouse rl.Vector2) {
 	outputAvailable := a.outIndex >= 0 && a.outIndex < len(a.outputs)
 	if a.mode == "tx" && a.settings.MobileTXInput {
 		inputAvailable = a.mobilePeer() != nil
+	} else if a.mode == "tx" && a.settings.WindowsTXOutput != "" {
+		inputAvailable = a.closeWindowsCapture != nil
 	}
 	if a.mode == "rx" && a.settings.MobileRXOutput {
 		outputAvailable = a.mobilePeer() != nil
@@ -1986,8 +2001,10 @@ func (a *app) drawAudioRouteContext() {
 			mic := deviceName(a.txView.inputs, a.txView.inIndex)
 			if a.settings.MobileTXInput {
 				mic = a.mobileAudioLabel(androidMicrophone)
+			} else if a.settings.WindowsTXOutput != "" {
+				mic = windowsAudioPrefix + a.settings.WindowsTXOutput
 			}
-			label = "MICRÓFONO TX  ·  " + mic
+			label = "ENTRADA TX  ·  " + mic
 		} else {
 			speakers := deviceName(a.rxView.outputs, a.rxView.outIndex)
 			if a.settings.MobileRXOutput {

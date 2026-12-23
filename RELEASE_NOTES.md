@@ -1,12 +1,12 @@
-# IC-RADIO v0.23.8 | Icom IC-7300 / IC-7300MK2
+# IC-RADIO v0.24.0 | Icom IC-7300 / IC-7300MK2
 
 ## Novedades
 
-- El servidor arranca en DTR por defecto y comprueba USB SEND por CI-V antes de abrir los puertos de red. En la MK2 verifica también la interfaz USB A o B.
-- Si USB SEND necesita un ajuste, la consola pregunta **[S/n]**. Enter aplica el cambio y el servidor lo verifica antes de aceptar conexiones. Con **n**, el usuario conserva la configuración de la emisora y el PTT remoto queda deshabilitado hasta verificar el ajuste correcto.
-- En el cliente, **PTT DTR** queda fijo en CFG para Local USB. En Remote-IP, el servidor conectado a la emisora controla la línea física de PTT.
+- **Audio de Windows como entrada TX.** Selecciona la salida donde suena la aplicación cuyo audio quieres enviar a la radio.
+- Disponible en **Local USB** y **Remote-IP**, con una selección independiente para cada modo.
+- En Local USB, vuelve a RX antes de cambiar esta ruta y selecciona una salida de Windows distinta de la salida a la radio. **MON** queda desactivado con esta fuente.
 
 ## Instalación
 
-- **Windows x64.** Usa **CFG → Actualizaciones** en el equipo remoto. Actualiza también el servidor del PC conectado a la emisora y vuelve a arrancarlo para comprobar USB SEND.
+- **Windows x64.** Actualiza desde **CFG → Actualizaciones** o descarga el paquete portable.
 - **Android.** Se mantiene IC-RADIO Android 0.5.1.
