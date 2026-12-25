@@ -5,33 +5,34 @@ import (
 	"time"
 
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/rfband"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
 var radioBands = [...]struct {
-	name      string
-	code      byte
-	low, high int64
+	name string
+	code byte
 }{
-	{"1.8", 0x01, 1800000, 1999999},
-	{"3.5", 0x02, 3400000, 4099999},
-	{"7", 0x03, 6900000, 7499999},
-	{"10", 0x04, 9900000, 10499999},
-	{"14", 0x05, 13900000, 14499999},
-	{"18", 0x06, 17900000, 18499999},
-	{"21", 0x07, 20900000, 21499999},
-	{"24", 0x08, 24400000, 25099999},
-	{"28", 0x09, 28000000, 29999999},
-	{"50", 0x10, 50000000, 54000000},
-	{"GENE", 0x11, 0, 0},
+	{"1.8", 0x01},
+	{"3.5", 0x02},
+	{"7", 0x03},
+	{"10", 0x04},
+	{"14", 0x05},
+	{"18", 0x06},
+	{"21", 0x07},
+	{"24", 0x08},
+	{"28", 0x09},
+	{"50", 0x10},
+	{"GENE", 0x11},
 }
 
 func bandAtFrequency(hz int64) int {
 	if hz <= 0 {
 		return -1
 	}
+	code := rfband.CodeAt(hz)
 	for i, band := range radioBands {
-		if hz >= band.low && hz <= band.high {
+		if band.code == code {
 			return i
 		}
 	}

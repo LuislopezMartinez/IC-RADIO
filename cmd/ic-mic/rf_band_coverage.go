@@ -4,23 +4,9 @@ import (
 	"fmt"
 
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/rfband"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
-
-// Band edges are display references for IARU Region 1. The Icom's wider
-// band-memory ranges remain in radioBands.
-var coverageLimits = map[byte][2]int64{
-	0x01: {1810000, 2000000},
-	0x02: {3500000, 3800000},
-	0x03: {7000000, 7200000},
-	0x04: {10100000, 10150000},
-	0x05: {14000000, 14350000},
-	0x06: {18068000, 18168000},
-	0x07: {21000000, 21450000},
-	0x08: {24890000, 24990000},
-	0x09: {28000000, 29700000},
-	0x10: {50000000, 52000000},
-}
 
 func (r *radioPanel) coverageBand(state civ.State) int {
 	if state.VFOKnown && state.VFO < 2 {
@@ -54,7 +40,7 @@ func (a *app) drawBandCoverage(graph, waterfall rl.Rectangle, sweep civ.Sweep, s
 	index := a.radio.coverageBand(state)
 	var limits [2]int64
 	if index >= 0 {
-		limits = coverageLimits[radioBands[index].code]
+		limits, _ = rfband.Limits(radioBands[index].code)
 	}
 	low, high := limits[0], limits[1]
 	left, right := bar.X, bar.X+bar.Width

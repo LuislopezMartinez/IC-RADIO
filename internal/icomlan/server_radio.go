@@ -90,7 +90,7 @@ func bridgeSupported(model byte, cmd []byte) bool {
 		if n != 2 && n != 4 {
 			return false
 		}
-		return cmd[1] == 1 || cmd[1] == 2 || cmd[1] == 3 || cmd[1] == 7 || cmd[1] == 8 || cmd[1] == 0x0a
+		return cmd[1] == 1 || cmd[1] == 2 || cmd[1] == 3 || cmd[1] == 6 || cmd[1] == 7 || cmd[1] == 8 || cmd[1] == 0x0a
 	case 0x15:
 		return n == 2 && (cmd[1] == 2 || cmd[1] >= 0x11 && cmd[1] <= 0x16)
 	case 0x16:

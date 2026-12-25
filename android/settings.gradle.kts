@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "IC-RADIO Mobile"
-include(":app")
+include(":app", ":console")

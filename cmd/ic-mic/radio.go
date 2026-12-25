@@ -1180,20 +1180,15 @@ func (a *app) drawRadioMeter(state civ.State, online bool, powerReading *txReadi
 		rl.DrawRectangle(x+int32(i)*width/segments, y, width/segments-2, 18, shade)
 	}
 	if code == 2 {
-		for _, tick := range []struct {
-			at    int32
-			label string
-		}{
-			{12, "S1"}, {41, "S3"}, {71, "S5"}, {95, "S7"}, {120, "S9"}, {165, "+20"}, {205, "+40"}, {241, "+60"},
-		} {
-			p := x + width*tick.at/255
+		for _, tick := range civ.SignalMeterTicks {
+			p := x + width*int32(tick.Raw)/255
 			shade := color.text
-			if tick.at >= 205 {
+			if tick.Raw >= 205 {
 				shade = color.red
-			} else if tick.at >= 165 {
+			} else if tick.Raw >= 165 {
 				shade = color.amber
 			}
-			drawConsoleText(semiboldFont, tick.label, rl.NewRectangle(float32(p-20), 99, 40, 26), 17, shade)
+			drawConsoleText(semiboldFont, tick.Label, rl.NewRectangle(float32(p-20), 99, 40, 26), 17, shade)
 			rl.DrawLine(p, 122, p, 132, shade)
 		}
 	}

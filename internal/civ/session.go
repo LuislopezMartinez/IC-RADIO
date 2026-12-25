@@ -86,6 +86,7 @@ const (
 	AFGain
 	Squelch
 	AGC
+	NoiseReductionLevel
 	rxControlCount
 )
 
@@ -96,7 +97,7 @@ type RXValue struct {
 
 var rxCommands = [rxControlCount][]byte{
 	{0x16, 2}, {0x11}, {0x16, 0x41}, {0x16, 0x22}, {0x16, 0x40},
-	{0x14, 2}, {0x14, 1}, {0x14, 3}, {0x16, 0x12},
+	{0x14, 2}, {0x14, 1}, {0x14, 3}, {0x16, 0x12}, {0x14, 6},
 }
 
 type powerRequest byte
@@ -791,6 +792,8 @@ func (s *Session) receive(frame []byte, scope *assembler, now time.Time) {
 			state.RX[RFGain] = RXValue{byte(level), now}
 		case 3:
 			state.RX[Squelch] = RXValue{byte(level), now}
+		case 6:
+			state.RX[NoiseReductionLevel] = RXValue{byte(level), now}
 		case 7, 8:
 			index := data[1] - 7
 			state.IF.PBT[index], state.IF.PBTAt[index] = int(level), now

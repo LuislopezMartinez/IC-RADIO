@@ -75,8 +75,7 @@ func txReadings(state civ.State, online bool, now time.Time) [6]txReading {
 		at := state.MeterAt[r.code]
 		r.available = online && state.TX && !state.TXSince.IsZero() && !at.Before(state.TXSince) && now.Sub(at) < 1500*time.Millisecond
 		if r.code == 0x12 {
-			r.available = r.available && !state.MeterAt[0x11].Before(state.TXSince) &&
-				now.Sub(state.MeterAt[0x11]) < 1500*time.Millisecond && raw[0x11] > 0
+			r.available = online && swr.LiveMeterAvailable(state, now)
 			if raw[r.code] > 120 {
 				r.unit = "+:1"
 			}

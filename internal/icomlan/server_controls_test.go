@@ -45,7 +45,15 @@ func TestUSBBridgeRoutesConsoleControls(t *testing.T) {
 	}{
 		{civ.Preamp, 1}, {civ.Attenuator, 0x20}, {civ.AutoNotch, 1}, {civ.NoiseBlanker, 1},
 		{civ.NoiseReduction, 1}, {civ.RFGain, 128}, {civ.AFGain, 128}, {civ.Squelch, 128}, {civ.AGC, 2},
+		{civ.NoiseReductionLevel, 102},
 	} {
 		check("RX control", func() bool { return controls.SetRXControl(control.id, control.value) })
+	}
+	controls.Reply([]byte{0x14, 0x06, 0x01, 0x02}, now)
+	if level := controls.Snapshot().RX[civ.NoiseReductionLevel]; level.Value != 102 || level.At != now {
+		t.Fatalf("NR level readback = %+v", level)
+	}
+	if !bridgeSupported(0x94, []byte{0x14, 0x06}) {
+		t.Fatal("bridge rejected an NR level read")
 	}
 }

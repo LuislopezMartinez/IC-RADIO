@@ -25,6 +25,7 @@ type bridgeTestRadio struct {
 	off           bool
 	modSource     byte
 	model         byte
+	nrLevel       [2]byte
 }
 
 func (r *bridgeTestRadio) SetRadioPower(on bool) bool {
@@ -61,6 +62,14 @@ func (r *bridgeTestRadio) Exchange(_ context.Context, data []byte) ([]byte, erro
 		return []byte{0xfb}, nil
 	case 0x0f:
 		return []byte{0x0f, 0}, nil
+	case 0x14:
+		if len(data) >= 2 && data[1] == 6 {
+			if len(data) == 4 {
+				r.nrLevel = [2]byte{data[2], data[3]}
+				return []byte{0xfb}, nil
+			}
+			return []byte{0x14, 6, r.nrLevel[0], r.nrLevel[1]}, nil
+		}
 	case 0x19:
 		return []byte{0x19, 0, r.model}, nil
 	case 0x1a:
@@ -175,6 +184,12 @@ func testRemoteIPClientAgainstUSBBridge(t *testing.T, useOpus bool, model byte) 
 		return s.USBBridge && s.Ready && s.Frequency == 7100000 && s.AudioReady && s.TXKnown
 	})
 	awaitTestState(t, c, nil, func(s State) bool { return s.Sweep.Levels[3] == 92 && s.ModeKnown })
+	if !c.Operation().SetRXControl(civ.NoiseReductionLevel, 102) {
+		t.Fatal("NR level write rejected")
+	}
+	awaitTestState(t, c, nil, func(s State) bool {
+		return c.Operation().Snapshot().RX[civ.NoiseReductionLevel].Value == 102
+	})
 	if !c.Operation().Tune(7200000) {
 		t.Fatal("tune rejected")
 	}

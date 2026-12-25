@@ -2,6 +2,15 @@ package civ
 
 import "time"
 
+// LiveTXSweep reports whether the scope has produced a current CENTER sweep
+// for this transmission.
+func LiveTXSweep(state State, now time.Time) bool {
+	sweep := state.TXSweep
+	return state.TXKnown && state.TX && state.ScopeDuringTX &&
+		!state.TXSince.IsZero() && sweep.At.After(state.TXSince) &&
+		now.Sub(sweep.At) < 1500*time.Millisecond && sweep.Mode == 0 && sweep.Low < sweep.High
+}
+
 // TXScopeMode manages the temporary CENTER mode and its restoration.
 type TXScopeMode struct {
 	previous byte

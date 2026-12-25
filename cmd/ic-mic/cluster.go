@@ -13,6 +13,7 @@ import (
 
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/dxcluster"
+	"github.com/LuislopezMartinez/IC-RADIO/internal/rfband"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
 
@@ -229,7 +230,7 @@ func (r *radioPanel) clusterLimits(state civ.State) (int64, int64, bool) {
 	if band < 0 {
 		return 0, 0, false
 	}
-	limits, ok := coverageLimits[radioBands[band].code]
+	limits, ok := rfband.Limits(radioBands[band].code)
 	lo, hi := max(limits[0], state.Sweep.Low), min(limits[1], state.Sweep.High)
 	return lo, hi, ok && lo <= hi
 }

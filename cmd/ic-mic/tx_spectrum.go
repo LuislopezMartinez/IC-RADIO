@@ -9,10 +9,7 @@ import (
 )
 
 func liveTXSweep(state civ.State, online bool, now time.Time) bool {
-	sweep := state.TXSweep
-	return online && state.TXKnown && state.TX && state.ScopeDuringTX &&
-		!state.TXSince.IsZero() && sweep.At.After(state.TXSince) &&
-		now.Sub(sweep.At) < 1500*time.Millisecond && sweep.Mode == 0 && sweep.Low < sweep.High
+	return online && civ.LiveTXSweep(state, now)
 }
 
 type txSpectrumTrace struct {

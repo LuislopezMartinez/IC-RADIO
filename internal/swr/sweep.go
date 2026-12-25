@@ -92,6 +92,21 @@ func Ratio(raw int) float64 {
 	}
 }
 
+// LiveMeterAvailable requires a current ROE reading and actual forward power
+// from the same transmission.
+func LiveMeterAvailable(state civ.State, now time.Time) bool {
+	if !state.TX || state.TXSince.IsZero() || state.Meters[0x11] == 0 {
+		return false
+	}
+	for _, code := range [...]byte{0x11, 0x12} {
+		at := state.MeterAt[code]
+		if at.Before(state.TXSince) || now.Sub(at) >= 1500*time.Millisecond {
+			return false
+		}
+	}
+	return true
+}
+
 func swrWait(ctx context.Context, radio Radio, check func(civ.State) bool) (civ.State, bool) {
 	tick := time.NewTicker(12 * time.Millisecond)
 	defer tick.Stop()
