@@ -11,5 +11,5 @@
 ## Windows e instalación
 
 - **Windows x64.** El paquete portable incluye IC-RADIO Server actualizado para leer y ajustar el nivel NR desde Android. Actualiza desde **CFG → Actualizaciones** o descarga el ZIP. Si usas el puente USB, arranca el servidor de este paquete.
-- **Android.** Instala `IC-RADIO-Consola-Android-v0.25.0.apk` en un dispositivo Android 8 o posterior de 64 bits. Es una compilación de depuración firmada. Abre **⋮ → Configurar enlace** para introducir los datos de tu emisora o servidor.
+- **Android.** Instala `IC-RADIO-Consola-Android-v1.0.0.apk` en un dispositivo Android 8 o posterior de 64 bits. Es una compilación de depuración firmada. Abre **⋮ → Configurar enlace** para introducir los datos de tu emisora o servidor.
 - **Micrófono Android.** La APK independiente de micrófono sigue disponible en su versión 0.5.1.

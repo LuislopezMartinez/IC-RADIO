@@ -13,8 +13,8 @@ android {
         applicationId = "radio.ic.console"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.25.0"
+        versionCode = 3
+        versionName = "1.0.0"
         testInstrumentationRunner = "radio.ic.console.ConnectionSmokeTest"
     }
 
