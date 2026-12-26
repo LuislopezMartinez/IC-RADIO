@@ -85,6 +85,8 @@ func selectEditorColors(mode string) {
 var regularFont, semiboldFont, militaryFont, displayFont rl.Font
 
 type testToneProcessor struct {
+	capture          *captureRecorder
+	captureTX        func() bool
 	mobileMic        atomic.Pointer[mobile.Peer]
 	swrRunning       atomic.Bool
 	swrToneUntil     atomic.Int64
@@ -110,6 +112,9 @@ type sampleMonitor interface {
 
 func (p *testToneProcessor) Process(samples []float32) {
 	p.process(samples, p.monitor)
+	if p.capture != nil && p.capture.active.Load() != nil && p.captureTX() {
+		p.capture.add(samples, true)
+	}
 }
 
 func (p *testToneProcessor) process(samples []float32, monitor sampleMonitor) {
@@ -329,6 +334,7 @@ type viewState struct {
 }
 
 type app struct {
+	captures                capturePanel
 	closeWindowsCapture     func()
 	usbDial                 usbDial
 	updates                 appUpdates
@@ -404,6 +410,9 @@ func main() {
 		panic(err)
 	}
 	a := &app{processor: p, engine: e, config: audio.DefaultConfig(), spectrum: make([]float32, 257), dragEQ: -1, cutoffDrag: -1, controlDrag: -1, notchDrag: -1, echoDrag: -1, presetOverwrite: -1, openDeviceMenu: -1, mode: "tx", radioState: stateTXReady, txSignal: txSignal, monitor: monitor, signalSequencer: signalSequencer, signalSelected: -1, signalDrag: -1, signalPianoBase: 48}
+	txSignal.capture, txSignal.captureTX = &a.captures.recorder, a.ptt.TX
+	a.localRXAudio.capture = &a.captures.recorder
+	defer a.captures.close()
 	defer func() {
 		a.radio.swr.close()
 		a.consumeSWRReports()
@@ -552,8 +561,8 @@ func main() {
 	defer cancelUpdate()
 	a.updates.ctx = updateContext
 	a.updates.startCheck(true)
-	remoteIPEscape := a.settings.connection() == connectionRemoteIP
-	if remoteIPEscape {
+	customEscape := a.settings.connection() == connectionRemoteIP
+	if customEscape {
 		rl.SetExitKey(rl.KeyNull)
 	}
 	for !rl.WindowShouldClose() && !a.updates.restart {
@@ -564,10 +573,10 @@ func main() {
 			a.update(mouse)
 			a.updateBackgroundUSBDial(time.Now(), rl.IsWindowFocused() && !rl.IsWindowMinimized())
 		}
-		if direct := a.settings.connection() == connectionRemoteIP; direct != remoteIPEscape {
-			remoteIPEscape = direct
+		if handleEscape := a.settings.connection() == connectionRemoteIP || a.captures.editing(); handleEscape != customEscape {
+			customEscape = handleEscape
 			exitKey := int32(rl.KeyEscape)
-			if direct {
+			if handleEscape {
 				exitKey = rl.KeyNull
 			}
 			rl.SetExitKey(exitKey)
@@ -580,6 +589,7 @@ func main() {
 		rl.BeginMode2D(camera)
 		drawConsoleChassis()
 		a.draw(mouse)
+		a.captures.drawRename()
 		a.drawModulationSetup(mouse)
 		a.drawStartupUpdateNotice(mouse)
 		rl.EndMode2D()
@@ -901,6 +911,7 @@ func (a *app) setLocalTX(enabled bool) bool {
 }
 
 func (a *app) update(mouse rl.Vector2) {
+	a.pollCaptures()
 	a.rememberRemoteIPPassword()
 	state, _ := a.radio.snapshot()
 	if a.radio.remote != nil {
@@ -950,12 +961,21 @@ func (a *app) update(mouse rl.Vector2) {
 		a.message = "Protection reset · TX level is safe"
 	}
 	a.safetyWasMuted = active
+	if a.captures.renamePath != "" {
+		a.releaseCaptureTypingPTT()
+		a.captures.updateRename(mouse)
+		return
+	}
 	if a.presetOverwrite >= 0 {
 		a.updateGlobalPresetModal(mouse)
 		a.processor.Spectrum(a.spectrum, 10000)
 		return
 	}
-	if rl.IsKeyPressed(rl.KeyEscape) {
+	captureTyping := a.radio.page == pageAudio && a.captures.visible && a.captures.searchFocused
+	if captureTyping {
+		a.releaseCaptureTypingPTT()
+	}
+	if !captureTyping && rl.IsKeyPressed(rl.KeyEscape) {
 		stopped := true
 		if a.radio.txAudio.active.Load() && a.radio.remoteIP != nil {
 			a.releaseRemoteTX()
@@ -978,7 +998,7 @@ func (a *app) update(mouse rl.Vector2) {
 		a.openDeviceMenu = -1
 		a.radio.cancelInput()
 	}
-	if a.radio.page != pageConfig && !a.radio.editing && !a.radio.cancelled && !a.radio.cluster.login && !a.radio.modeMenu && !a.radio.bands.open && a.radio.bands.requestAt.IsZero() {
+	if !captureTyping && a.radio.page != pageConfig && !a.radio.editing && !a.radio.cancelled && !a.radio.cluster.login && !a.radio.modeMenu && !a.radio.bands.open && a.radio.bands.requestAt.IsZero() {
 		a.updateKeyboardPTT()
 	}
 	if a.openDeviceMenu >= 0 {
@@ -1006,13 +1026,25 @@ func (a *app) update(mouse rl.Vector2) {
 		return
 	}
 	if clicked(mouse, audioProfileRect(0)) {
+		a.captures.hide()
 		a.radio.rxAudio.menu = 0
 		a.switchMode("tx")
 		return
 	}
 	if clicked(mouse, audioProfileRect(1)) {
+		a.captures.hide()
 		a.radio.rxAudio.menu = 0
 		a.switchMode("rx")
+		return
+	}
+	if clicked(mouse, captureTabRect) && !a.captures.visible {
+		a.radio.rxAudio.menu = 0
+		a.captures.visible = true
+		a.captures.load()
+		return
+	}
+	if a.captures.visible {
+		a.updateCaptures(mouse, state)
 		return
 	}
 	if a.settings.isRemote() && a.updateRemoteAudio(mouse) {
@@ -1897,8 +1929,13 @@ func (a *app) draw(mouse rl.Vector2) {
 		return
 	}
 	direct := a.settings.connection() == connectionRemoteIP
-	drawAudioProfileButton(audioProfileRect(0), "TX", a.mode == "tx", color.red)
-	drawAudioProfileButton(audioProfileRect(1), "RX", a.mode == "rx", color.green)
+	drawAudioProfileButton(audioProfileRect(0), "TX", !a.captures.visible && a.mode == "tx", color.red)
+	drawAudioProfileButton(audioProfileRect(1), "RX", !a.captures.visible && a.mode == "rx", color.green)
+	a.captures.drawTab()
+	if a.captures.visible {
+		a.captures.draw()
+		return
+	}
 	if a.settings.isRemote() {
 		a.drawRemoteAudioSelectors(mouse)
 		if a.mode == "rx" {

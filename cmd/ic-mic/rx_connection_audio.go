@@ -10,6 +10,7 @@ import (
 )
 
 type connectedRXAudio struct {
+	capture  *captureRecorder
 	enabled  atomic.Bool
 	toMobile atomic.Bool
 	dsp      audioio.Processor
@@ -22,6 +23,9 @@ func (p *connectedRXAudio) Process(samples []float32) {
 		return
 	}
 	p.dsp.Process(samples)
+	if p.capture != nil {
+		p.capture.add(samples, false)
+	}
 	if p.toMobile.Load() {
 		p.publishMobile(samples)
 	}

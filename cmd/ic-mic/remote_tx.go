@@ -136,6 +136,9 @@ func (a *app) setRemoteTX(enabled bool) bool {
 			monitor = output
 		}
 		tx.meter.process(samples, func(block []float32) { processor.process(block, monitor) })
+		if tx.active.Load() {
+			a.captures.recorder.add(samples, true)
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), maxTXDuration)
 	var ready <-chan struct{}

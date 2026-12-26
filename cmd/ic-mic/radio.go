@@ -194,6 +194,7 @@ func (a *app) updateNavigation(mouse rl.Vector2) bool {
 		a.signalDrag = -1
 		a.openDeviceMenu = -1
 		a.radio.cancelInput()
+		a.captures.searchFocused, a.captures.menu = false, 0
 		a.radio.page = radioPage(i)
 		return true
 	}
@@ -333,6 +334,9 @@ func (a *app) drawNavigation() {
 		}
 		drawCutPanel(rect, 9, fill, edge, 1.5)
 		drawConsoleText(semiboldFont, name, rect, 23, color.text)
+		if i == int(pageAudio) && a.captures.session != nil {
+			rl.DrawCircleV(rl.NewVector2(rect.X+rect.Width-13, rect.Y+11), 4, rl.Red)
+		}
 	}
 	port := a.settings.COM
 	if port == "" {
@@ -606,8 +610,8 @@ func (a *app) updateConfigSelectors(mouse rl.Vector2) bool {
 		}
 		if clicked(mouse, configSelector(index)) {
 			a.configPanel = panel
-			if panel == configMobile {
-				a.refreshMobileAddresses()
+			if panel == configMobile && a.mobile.server != nil {
+				a.refreshMobileAddress(time.Now())
 			}
 			a.capturingPTTKey = false
 			a.signalDrag = -1

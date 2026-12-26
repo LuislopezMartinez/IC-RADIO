@@ -84,7 +84,9 @@ Open **CFG** to select the radio's USB COM port, then connect. The client uses D
 
 **Operación** shows the radio frequency, operating mode, filter, RX/TX state, and RF spectrum with a waterfall. Click a digit and scroll over the frequency readout to tune in that digit’s steps, with lower places rounded in the direction of the scroll. Right-click the readout for direct Hz or MHz entry and press Enter. Click the trace or waterfall to tune to a signal. Enable **PEAK** to display a per-bin peak trace that drops gradually after each pulse. Click the span control to cycle spans in Center mode. The spectrum displays the radio's **REF** level in dB when a recent CI-V reading is available. Click the meter to select a reading on the PC. In **S / Po** mode, the reading follows the radio's receive or transmit state. The meter selection on the radio's physical screen is not synchronized.
 
-**Audio** selects the existing TX and RX processing profiles. **CFG** also contains PTT settings and the Sonic Sequencer.
+**Audio** selects the existing TX and RX processing profiles. **Capturas**, below TX and RX, records both sides of a QSO into a single file. Select MP3 (the default) or WAV, then click **Grabar**. On **Detener**, the suggested name uses the band and the recording's start time, for example `qso_20m_2026-12-26_184205_001.mp3`. Use the arrow keys to edit the name or press Escape to keep it. The capture list offers name, date, format and favorites filters, and opens recordings in the Windows default player. Files are stored in `%APPDATA%\IC-MIC\Capturas`.
+
+**CFG** also contains PTT settings and the Sonic Sequencer.
 
 On Windows, **CFG → Mando USB de sintonía** detects a USB dial by comparing the
 input interfaces before and after you connect it. Click **Detectar mando** with

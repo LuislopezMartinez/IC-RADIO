@@ -5,8 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"net"
-	"slices"
 	"strings"
 	"time"
 
@@ -35,8 +33,8 @@ type mobileMic struct {
 	ending        bool
 	started       time.Time
 	confirmedTXAt time.Time
-	addresses     []string
-	addressIndex  int
+	address       string
+	addressCheck  time.Time
 	pairingQR     [][]bool
 	listenError   string
 	showKey       bool
@@ -66,7 +64,7 @@ func (a *app) startMobile() {
 	}
 	m.server = server
 	a.localRXAudio.mobile.Store(server)
-	a.refreshMobileAddresses()
+	a.refreshMobileAddress(time.Now())
 }
 
 func (a *app) stopMobile() {
@@ -84,24 +82,19 @@ func (a *app) stopMobile() {
 	m.server.Close()
 	m.server, m.peer, m.pressed = nil, nil, false
 	m.pairingQR = nil
+	m.address, m.addressCheck = "", time.Time{}
 	m.showKey = false
 	m.copiedUntil = time.Time{}
 }
 
-func (a *app) refreshMobileAddresses() {
+func (a *app) refreshMobileAddress(now time.Time) {
 	m := &a.mobile
-	var ips []string
-	addresses, _ := net.InterfaceAddrs()
-	for _, address := range addresses {
-		ip, _, err := net.ParseCIDR(address.String())
-		if err == nil && ip.To4() != nil && ip.IsPrivate() {
-			ips = append(ips, ip.String())
-		}
+	m.addressCheck = now
+	address := mobileLANAddress()
+	if address != m.address {
+		m.address = address
+		a.makeMobileQR()
 	}
-	slices.Sort(ips)
-	m.addresses = slices.Compact(ips)
-	m.addressIndex = 0
-	a.makeMobileQR()
 }
 
 var (
@@ -109,11 +102,14 @@ var (
 	mobileRetry   = configControl(291, 493)
 	mobileCopy    = configControl(322, 755)
 	mobileShowKey = configControl(89, 755)
-	mobileNextIP  = configControl(615, 603)
 )
 
 func (a *app) updateMobileConfig(mouse rl.Vector2) {
 	m := &a.mobile
+	now := time.Now()
+	if m.server != nil && now.Sub(m.addressCheck) >= 2*time.Second {
+		a.refreshMobileAddress(now)
+	}
 	switch {
 	case clicked(mouse, mobileToggle):
 		a.settings.MobileEnabled = !a.settings.MobileEnabled
@@ -133,23 +129,20 @@ func (a *app) updateMobileConfig(mouse rl.Vector2) {
 		a.save()
 	case m.server != nil && clicked(mouse, mobileCopy):
 		rl.SetClipboardText(a.settings.MobileKey)
-		m.copiedUntil = time.Now().Add(2 * time.Second)
+		m.copiedUntil = now.Add(2 * time.Second)
 	case m.server != nil && clicked(mouse, mobileShowKey):
 		m.showKey = !m.showKey
-	case m.server != nil && len(m.addresses) > 1 && clicked(mouse, mobileNextIP):
-		m.addressIndex = (m.addressIndex + 1) % len(m.addresses)
-		a.makeMobileQR()
 	}
 }
 
 func (a *app) makeMobileQR() {
 	m := &a.mobile
 	m.pairingQR = nil
-	if m.server == nil || len(m.addresses) == 0 {
+	if m.server == nil || m.address == "" {
 		return
 	}
 	payload := strings.Join([]string{
-		"IC-RADIO-QR/1", m.addresses[m.addressIndex], mobilePort,
+		"IC-RADIO-QR/1", m.address, mobilePort,
 		base64.RawURLEncoding.EncodeToString([]byte(a.settings.MobileKey)),
 	}, "\n")
 	qr, err := qrcode.New(payload, qrcode.Medium)
@@ -193,9 +186,9 @@ func (a *app) drawMobileConfig() {
 	drawConfigStatus(291, 504, status, tint)
 	drawConfigCard(rl.NewRectangle(64, 561, 783, 261))
 	drawText("Datos de conexión", 89, 578, 22, configText)
-	address := "Sin IPv4 local detectada"
-	if len(m.addresses) > 0 {
-		address = m.addresses[m.addressIndex]
+	address := m.address
+	if address == "" {
+		address = "Sin IPv4 local detectada"
 	}
 	drawText("IP DEL PC", 89, 619, 16, configMuted)
 	drawText(address, 203, 615, 22, configText)
@@ -209,11 +202,6 @@ func (a *app) drawMobileConfig() {
 		reveal = "OCULTAR CLAVE"
 	}
 	drawText(key, 203, 701, 22, configText)
-	ipAction := "SIGUIENTE IP"
-	if len(m.addresses) > 1 {
-		ipAction = fmt.Sprintf("SIGUIENTE IP  %d/%d", m.addressIndex+1, len(m.addresses))
-	}
-	drawConfigButton(mobileNextIP, ipAction, false, len(m.addresses) > 1, false)
 	drawConfigButton(mobileShowKey, reveal, m.showKey, true, false)
 	copyLabel := "COPIAR CLAVE"
 	copied := time.Now().Before(m.copiedUntil)

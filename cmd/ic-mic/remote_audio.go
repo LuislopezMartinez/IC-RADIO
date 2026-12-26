@@ -117,6 +117,11 @@ func (a *app) startRemoteAudio() {
 		}
 		write = a.monitor.Write
 	}
+	output := write
+	write = func(samples []float32) {
+		a.captures.recorder.add(samples, false)
+		output(samples)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	processor := a.rxWDSP
 	rx.cancel, rx.done = cancel, make(chan struct{})
