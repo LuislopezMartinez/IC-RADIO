@@ -2,7 +2,6 @@ package main
 
 import (
 	"sync/atomic"
-	"time"
 
 	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
@@ -38,6 +37,5 @@ func (p *connectedRXAudio) publishMobile(samples []float32) {
 }
 
 func radioRXAudioReady(state civ.State) bool {
-	return state.Error == "" && !state.PowerPending && !state.PoweredOff &&
-		!state.TX && time.Since(state.LastReply) < 2*time.Second
+	return !state.TX && radioAudioLinkLive(state)
 }

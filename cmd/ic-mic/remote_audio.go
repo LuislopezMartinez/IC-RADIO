@@ -98,7 +98,7 @@ func (a *app) startRemoteAudio() {
 	rx := &a.radio.rxAudio
 	client := a.radio.remote
 	direct := a.radio.remoteIP
-	if client == nil && direct == nil {
+	if !a.radioAudioLinked || client == nil && direct == nil {
 		return
 	}
 	var write func([]float32)
@@ -130,7 +130,9 @@ func (a *app) startRemoteAudio() {
 		go func(done chan struct{}) {
 			defer close(done)
 			rx.playIcomRX(ctx, direct.RXAudio(), processor.Process, write, func() bool {
-				return a.radio.txAudio.active.Load() || direct.Snapshot().TX
+				ip := direct.Snapshot()
+				return a.radio.txAudio.active.Load() || ip.TX || !ip.Ready || !ip.AudioReady ||
+					ip.Standby || !radioAudioLinkLive(direct.Operation().Snapshot())
 			})
 		}(rx.done)
 		return

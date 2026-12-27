@@ -65,6 +65,7 @@ type radioPanel struct {
 	digitStep                             int64
 	wheel                                 wheelTuning
 	showPeak                              bool
+	cleanup                               rfCleanup
 	zoom                                  rfVerticalZoom
 	noiseThreshold                        rfNoiseThreshold
 	noiseKey                              rfNoiseKey
@@ -141,8 +142,9 @@ func stepRect() rl.Rectangle      { return rl.NewRectangle(337, 158, 82, 34) }
 func modeOption(index int) rl.Rectangle {
 	return rl.NewRectangle(28+float32(index%3)*108, 212+float32(index/3)*42, 101, 37)
 }
-func spanRect() rl.Rectangle      { return rl.NewRectangle(1390, 240, 189, 36) }
-func peakRect() rl.Rectangle      { return rl.NewRectangle(1280, 240, 88, 36) }
+func spanRect() rl.Rectangle      { return rl.NewRectangle(1450, 240, 129, 36) }
+func peakRect() rl.Rectangle      { return rl.NewRectangle(1280, 240, 61, 36) }
+func cleanupRect() rl.Rectangle   { return rl.NewRectangle(1348, 240, 95, 36) }
 func scopeModeRect() rl.Rectangle { return rl.NewRectangle(988, 240, 102, 36) }
 func rfGraph() rl.Rectangle       { return rl.NewRectangle(99, 295, 1480, 226) }
 func rfWaterfall() rl.Rectangle {
@@ -408,16 +410,13 @@ func (a *app) connectFromHeader() {
 }
 
 func (a *app) disconnectRadio() {
-	a.localRXAudio.enabled.Store(false)
+	a.radioAudioLinked = false
+	a.stopRadioAudioRoutes()
 	if a.radio.remoteIP != nil {
-		a.stopRemoteTX()
-		a.stopRemoteAudio()
 		a.radio.remoteIP.Close()
 		a.radio.remoteIP = nil
 	}
 	if a.radio.remote != nil {
-		a.stopRemoteTX()
-		a.stopRemoteAudio()
 		a.radio.remote.Close()
 		a.radio.remote = nil
 	}
@@ -430,6 +429,8 @@ func (a *app) disconnectRadio() {
 	a.signalEndDeadline = time.Time{}
 	a.keyPTTActive, a.mousePTTActive = false, false
 	a.radio.session = nil
+	a.radio.cleanup = rfCleanup{}
+	a.radio.envelope = rfEnvelope{}
 	a.radio.vfoEqualizeSent = time.Time{}
 	a.radio.selectedBand = [2]byte{}
 	a.radio.initialVFOPending = false
@@ -848,9 +849,17 @@ func (a *app) updateOperation(mouse rl.Vector2) {
 	}
 	if clicked(mouse, peakRect()) {
 		r.showPeak = !r.showPeak
-		for i, raw := range state.Sweep.Levels {
+		sweep, _ := r.cleanup.correct(state.Sweep, [civ.Samples]byte{})
+		for i, raw := range sweep.Levels {
 			r.envelope.peakLevels[i] = float32(raw)
 		}
+	}
+	if a.settings.connection() != connectionRemoteUSB && clicked(mouse, cleanupRect()) {
+		if r.cleanup.enabled || canAdjustFilter {
+			r.cleanup = rfCleanup{enabled: !r.cleanup.enabled, lastAt: state.Sweep.At}
+			r.envelope = rfEnvelope{}
+		}
+		return
 	}
 	if clicked(mouse, spanRect()) {
 		a.changeScopeSpan(state, online)
@@ -1054,7 +1063,7 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	a.drawRadioMeter(state, online, powerReading)
 	if transmitting {
 		now := time.Now()
-		r.drawRFControls(state, online, bridge)
+		r.drawRFControls(state, online, bridge, a.settings.connection() != connectionRemoteUSB)
 		a.drawBandButton(state, online)
 		noise := r.noiseThreshold
 		noise.enabled = false
@@ -1105,6 +1114,9 @@ func (a *app) drawOperation(mouse rl.Vector2) {
 	drawMonitorButton(operationMonitor(), a.monitorEnabled())
 	drawConsoleButton(operationReset(), "RESET SAFE", a.txSignal.safetyActive.Load(), false)
 	msg := a.message
+	if r.modulation.status != "" && !a.transmitting() && state.Error == "" {
+		msg = r.modulation.status
+	}
 	if direct {
 		ip := a.remoteIPState()
 		phase := a.remotePTTPhase(ip)
@@ -1208,10 +1220,21 @@ func (a *app) drawRadioMeter(state civ.State, online bool, powerReading *txReadi
 	}
 }
 
-func (r *radioPanel) drawRFControls(state civ.State, online, bridge bool) {
+func (r *radioPanel) drawRFControls(state civ.State, online, bridge, showCleanup bool) {
 	drawCutPanel(rl.NewRectangle(7, 225, 1586, 533), 11, color.panel, rl.NewColor(120, 29, 42, 255), 1.5)
 	r.swr.drawButtons()
 	drawRFOption(peakRect(), "PEAK", r.showPeak)
+	if showCleanup {
+		rect := cleanupRect()
+		switch {
+		case !r.cleanup.enabled:
+			drawConsoleButtonSize(rect, "LIMPIEZA OFF", false, false, 16)
+		case !r.cleanup.learned:
+			drawAccentControl(rect, "APRENDIENDO", color.amber, true)
+		default:
+			drawAccentControl(rect, "LIMPIEZA ON", color.green, true)
+		}
+	}
 	drawRXButtons(state, online, bridge)
 	r.receiver.draw(state, online, bridge)
 	r.cluster.drawButtons()
@@ -1229,7 +1252,8 @@ func (r *radioPanel) drawRFControls(state civ.State, online, bridge bool) {
 
 func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online, bridge bool, mouse rl.Vector2) {
 	r := &a.radio
-	r.drawRFControls(state, online, bridge)
+	showCleanup := a.settings.connection() != connectionRemoteUSB
+	r.drawRFControls(state, online, bridge, showCleanup)
 	r.noiseThreshold.draw()
 	graph, waterfall := rfGraph(), rfWaterfall()
 	sweep := state.Sweep
@@ -1282,6 +1306,12 @@ func (a *app) drawRF(state civ.State, peaks [civ.Samples]byte, online, bridge bo
 		drawConsoleText(semiboldFont, fmt.Sprintf("REF %+.1f dB", state.ScopeRefDB), label, 13, color.muted)
 	}
 	now := time.Now()
+	if showCleanup && state.TXKnown && !state.TX && !a.transmitting() && r.swr.cancel == nil {
+		if r.cleanup.observe(sweep) {
+			r.envelope = rfEnvelope{}
+		}
+		sweep, peaks = r.cleanup.correct(sweep, peaks)
+	}
 	if a.settings.connection() == connectionRemoteIP {
 		r.envelope.updateNetwork(sweep, peaks, now)
 	} else {

@@ -4,9 +4,47 @@ package wdsp
 
 import (
 	"math"
+	"math/rand"
 	"testing"
 	"time"
 )
+
+func TestNNRPremiumAttenuatesSteadyNoise(t *testing.T) {
+	engine := newNativeEngine()
+	defer engine.close()
+	if status := engine.status(); !status.Available {
+		t.Skip("portable WDSP runtime is not present: " + status.Error)
+	}
+	engine.configure(Config{
+		Enabled: true, Engine: EngineWDSP, Algorithm: AlgorithmNNR, Model: ModelPremium,
+		Reduction: 100, SignalProtection: 10, NoiseBlanker: true,
+	})
+	random := rand.New(rand.NewSource(42))
+	var dryPower, wetPower float64
+	var frame [wdspBlockSize]float32
+	for block := 0; block < 220; block++ {
+		for i := range frame {
+			frame[i] = float32(random.NormFloat64() * .025)
+			if block >= 110 {
+				dryPower += float64(frame[i] * frame[i])
+			}
+		}
+		engine.process(frame[:])
+		if !engine.status().Available {
+			t.Fatal(engine.status().Error)
+		}
+		if block >= 110 {
+			for _, sample := range frame {
+				wetPower += float64(sample * sample)
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Logf("steady noise attenuation: %.1f dB", 10*math.Log10(dryPower/wetPower))
+	if wetPower <= 0 || wetPower >= dryPower*.5 {
+		t.Fatalf("expected at least 3 dB of attenuation on test noise, got %.1f dB", 10*math.Log10(dryPower/wetPower))
+	}
+}
 
 func TestNativeRuntimeProcessesAudio(t *testing.T) {
 	engine := newNativeEngine()

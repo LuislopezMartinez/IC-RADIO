@@ -76,6 +76,10 @@ func (a *app) setRemoteTX(enabled bool) bool {
 		a.releaseRemoteTX()
 		return true
 	}
+	if !a.radioAudioLinked {
+		a.message = "Conecta la emisora antes de transmitir"
+		return false
+	}
 	if a.radio.modulation.visible || a.updates.noticeOpen || a.radio.backup.done != nil {
 		return false
 	}
@@ -246,6 +250,9 @@ func (a *app) toggleRemoteMonitor() {
 }
 
 func (a *app) startRemoteMonitor() error {
+	if !a.radioAudioLinked {
+		return errors.New("conecta la emisora para activar MON")
+	}
 	if a.remoteWindowsTXOutput() != "" {
 		return errors.New("MON no está disponible con Audio de Windows")
 	}
@@ -309,7 +316,7 @@ func (a *app) closeRemoteMonitor() {
 
 func (a *app) refreshRemoteMonitor() {
 	a.closeRemoteMonitor()
-	if a.settings.RemoteMonitor {
+	if a.radioAudioLinked && a.settings.RemoteMonitor {
 		if err := a.startRemoteMonitor(); err != nil {
 			a.message = "MON: " + err.Error()
 		}

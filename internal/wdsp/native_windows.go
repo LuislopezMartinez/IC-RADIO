@@ -124,11 +124,11 @@ func (e *nativeEngine) configure(config Config) {
 	e.mu.Unlock()
 }
 
-func (e *nativeEngine) process(samples []float32) {
+func (e *nativeEngine) process(samples []float32) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !e.available || !e.config.Enabled || e.config.Engine != EngineWDSP {
-		return
+		return false
 	}
 	for i, sample := range samples {
 		e.input[e.inCount] = sample
@@ -146,6 +146,7 @@ func (e *nativeEngine) process(samples []float32) {
 			samples[i] = sample
 		}
 	}
+	return true
 }
 
 func (e *nativeEngine) exchange() {

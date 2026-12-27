@@ -19,6 +19,7 @@ func (e *Engine) Close()                                   {}
 func (e *Engine) Inputs() []Device                         { return []Device{{Name: "Audio unavailable", IsDefault: true}} }
 func (e *Engine) Outputs() []Device                        { return []Device{{Name: "Audio unavailable", IsDefault: true}} }
 func (e *Engine) Refresh() error                           { return nil }
+func (e *Engine) RefreshDeviceList() error                 { return nil }
 func (e *Engine) Start(int, int) error                     { return nil }
 func (e *Engine) StartCapture(int) error                   { return nil }
 func (e *Engine) StartPlayback(int, func([]float32)) error { return nil }

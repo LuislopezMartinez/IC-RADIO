@@ -34,3 +34,27 @@ func TestRXAudioWaitsForRadio(t *testing.T) {
 		})
 	}
 }
+
+func TestLocalAudioRoutesStayClosedBeforeConnecting(t *testing.T) {
+	a := &app{}
+	// A recently seen reply is insufficient without an open local port.
+	a.updateRadioAudioLink(civ.State{LastReply: time.Now()})
+	if a.radioAudioLinked || a.localRXAudio.enabled.Load() {
+		t.Fatal("enabled audio before connecting the port")
+	}
+	if err := a.startLocalTXAudio(nil, nil, 0, 0); err == nil {
+		t.Fatal("accepted a TX audio route while disconnected")
+	}
+	if err := a.startRXMonitor(); err != nil {
+		t.Fatalf("disconnected RX tried to use its absent engine: %v", err)
+	}
+}
+
+func TestAudioLinkLossClosesRoutingGate(t *testing.T) {
+	a := &app{radioAudioLinked: true}
+	a.localRXAudio.enabled.Store(true)
+	a.updateRadioAudioLink(civ.State{})
+	if a.radioAudioLinked || a.localRXAudio.enabled.Load() {
+		t.Fatal("audio routing stayed enabled after the link was lost")
+	}
+}

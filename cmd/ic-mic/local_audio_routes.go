@@ -1,5 +1,11 @@
 package main
 
+import (
+	"errors"
+
+	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
+)
+
 const (
 	androidMicrophone = "Micrófono Android (red)"
 	androidSpeaker    = "Altavoz Android (red)"
@@ -120,17 +126,30 @@ func (a *app) selectLocalAudio(selector int, choice localAudioChoice) {
 func (a *app) startAudioRoute() error {
 	a.localRXAudio.toMobile.Store(a.settings.MobileRXOutput)
 	if a.mode == "tx" {
-		a.stopLocalWindowsAudio()
+		return a.startLocalTXAudio(a.engine, a.outputs, a.inIndex, a.outIndex)
 	}
-	switch {
-	case a.mode == "rx" && a.settings.MobileRXOutput:
+	if a.settings.MobileRXOutput {
 		return a.engine.StartCapture(a.inIndex)
-	case a.mode == "tx" && a.settings.MobileTXInput:
-		return a.engine.StartPlayback(a.outIndex, a.txSignal.fillMobileMic)
-	case a.mode == "tx" && a.settings.WindowsTXOutput != "":
-		return a.startLocalWindowsAudio()
+	}
+	return a.engine.Start(a.inIndex, a.outIndex)
+}
+
+func (a *app) startLocalTXAudio(engine *audioio.Engine, outputs []audioio.Device, inIndex, outIndex int) error {
+	if !a.radioAudioLinked {
+		return errors.New("conecta la emisora para abrir el audio TX")
+	}
+	output := deviceName(outputs, outIndex)
+	if isConfiguredRadioOutput(output, a.settings.Output) {
+		_ = audioio.PreparePlaybackEndpoint(output)
+	}
+	a.stopLocalWindowsAudio()
+	switch {
+	case a.settings.MobileTXInput:
+		return engine.StartPlayback(outIndex, a.txSignal.fillMobileMic)
+	case a.settings.WindowsTXOutput != "":
+		return a.startLocalWindowsAudio(engine, output, outIndex)
 	default:
-		return a.engine.Start(a.inIndex, a.outIndex)
+		return engine.Start(inIndex, outIndex)
 	}
 }
 

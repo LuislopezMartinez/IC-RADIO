@@ -89,6 +89,18 @@ func (p *Processor) Configure(c Config) {
 func (p *Processor) Process(samples []float32) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.process(samples, p.config.NoiseEnabled, p.config.NoiseStrength)
+}
+
+// ProcessWithNoiseReduction lets the RX chain select the reducer for this
+// block while retaining all other settings from the configured profile.
+func (p *Processor) ProcessWithNoiseReduction(samples []float32, enabled bool, strength float64) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.process(samples, enabled, clamp(strength, 0, 100))
+}
+
+func (p *Processor) process(samples []float32, noiseEnabled bool, noiseStrength float64) {
 	hpR := math.Exp(-2 * math.Pi * p.config.LowCutHz / p.sampleRate)
 	if cap(p.preScratch) < len(samples) {
 		p.preScratch = make([]float32, len(samples))
@@ -126,8 +138,8 @@ func (p *Processor) Process(samples []float32) {
 		samples[i] = float32(p.notch.process(filtered))
 	}
 	p.beforeNotch.Add(pre)
-	if p.config.NoiseEnabled {
-		p.noise.process(samples, true, p.config.NoiseStrength, p.config.NoiseSpeed)
+	if noiseEnabled {
+		p.noise.process(samples, true, noiseStrength, p.config.NoiseSpeed)
 	}
 	if p.config.VoiceShiftEnabled && math.Abs(p.config.VoiceShiftSemitones) >= .05 {
 		p.pitch.process(samples, p.config.VoiceShiftSemitones, p.sampleRate, p.config.VoiceShiftQuality,

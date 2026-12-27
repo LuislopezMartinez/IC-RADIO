@@ -40,15 +40,15 @@ func New(processor Processor) (*Engine, error) {
 }
 
 func (e *Engine) refresh() error {
-	var err error
-	e.inputs, err = e.context.Devices(malgo.Capture)
+	inputs, err := e.context.Devices(malgo.Capture)
 	if err != nil {
 		return fmt.Errorf("enumerate inputs: %w", err)
 	}
-	e.outputs, err = e.context.Devices(malgo.Playback)
+	outputs, err := e.context.Devices(malgo.Playback)
 	if err != nil {
 		return fmt.Errorf("enumerate outputs: %w", err)
 	}
+	e.inputs, e.outputs = inputs, outputs
 	return nil
 }
 
@@ -59,8 +59,9 @@ func deviceList(source []malgo.DeviceInfo) []Device {
 	}
 	return result
 }
-func (e *Engine) Inputs() []Device  { return deviceList(e.inputs) }
-func (e *Engine) Outputs() []Device { return deviceList(e.outputs) }
+func (e *Engine) Inputs() []Device         { return deviceList(e.inputs) }
+func (e *Engine) Outputs() []Device        { return deviceList(e.outputs) }
+func (e *Engine) RefreshDeviceList() error { return e.refresh() }
 func (e *Engine) Refresh() error {
 	e.Stop()
 	return e.refresh()

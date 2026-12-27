@@ -74,6 +74,10 @@ type Processor interface {
 	Process([]float32)
 }
 
+type classicNoiseProcessor interface {
+	ProcessWithNoiseReduction([]float32, bool, float64)
+}
+
 // Chain inserts WDSP before IC-DSP. If the native runtime is absent or fails,
 // samples continue through the classic processor without interruption.
 type Chain struct {
@@ -98,8 +102,10 @@ func (c *Chain) Configure(config Config) {
 
 func (c *Chain) Process(samples []float32) {
 	config := c.config.Load().(Config)
-	if config.Enabled && config.Engine == EngineWDSP && c.native != nil {
-		c.native.process(samples)
+	nativeProcessed := config.Enabled && config.Engine == EngineWDSP && c.native != nil && c.native.process(samples)
+	if downstream, ok := c.downstream.(classicNoiseProcessor); ok {
+		downstream.ProcessWithNoiseReduction(samples, config.Enabled && !nativeProcessed && config.Reduction > 0, config.Reduction)
+		return
 	}
 	c.downstream.Process(samples)
 }

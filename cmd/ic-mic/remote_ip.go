@@ -123,7 +123,6 @@ func (a *app) connectRemoteIP() bool {
 	r.session = r.remoteIP.Operation()
 	r.requestInitialVFO()
 	r.remoteIPRemember = true
-	a.startRemoteAudio()
 	a.message = ""
 	return true
 }

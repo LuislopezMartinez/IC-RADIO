@@ -99,7 +99,6 @@ func (a *app) connectRemote() bool {
 	a.radio.session = a.radio.remote
 	a.radio.requestInitialVFO()
 	a.message = "Servidor remoto · " + net.JoinHostPort(host, port)
-	a.startRemoteAudio()
 	return true
 }
 
@@ -138,27 +137,9 @@ func (a *app) updateConnectionMode(mouse rl.Vector2) bool {
 				a.configPanel = configUSB
 				a.capturingPTTKey = false
 			}
-			a.stopRXMonitor()
-			a.txView.engine.Stop()
-			a.stopLocalWindowsAudio()
-			if a.monitor != nil {
-				a.monitor.Stop()
-			}
 			a.signalSequencer.Stop()
-			a.refreshRemoteMonitor()
 		} else {
 			a.switchMode("tx")
-			a.reconnectAudio()
-			if a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
-				if err := a.startRXMonitor(); err != nil {
-					a.message = "RX monitor: " + err.Error()
-				}
-			}
-			if a.settings.MonitorEnabled {
-				if err := a.startOutputMonitor(); err != nil {
-					a.message = "TX monitor: " + err.Error()
-				}
-			}
 		}
 		a.save()
 		return true

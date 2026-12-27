@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"strings"
 	"time"
 
+	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/civ"
 	rl "github.com/gen2brain/raylib-go/raylib"
 )
@@ -12,7 +14,8 @@ type modulationSetup struct {
 	link                       any
 	readySince                 time.Time
 	powerPaused                bool
-	attempts                   int
+	nextRead                   time.Time
+	status                     string
 	checked, visible, applying bool
 	lan                        bool
 	exchange                   civ.ModulationExchange
@@ -24,7 +27,7 @@ type modulationSetup struct {
 
 const (
 	modulationSettlingTime = 1200 * time.Millisecond
-	modulationReadAttempts = 3
+	modulationRetryDelay   = 5 * time.Second
 )
 
 func (m *modulationSetup) settled(now time.Time, ready bool) bool {
@@ -43,6 +46,19 @@ type modulationResult struct {
 	err     error
 }
 
+func (m *modulationSetup) finishRead(result modulationResult, now time.Time) {
+	if result.err != nil {
+		m.status = "Modulación TX pendiente de verificar · reintento automático"
+		m.nextRead = now.Add(modulationRetryDelay)
+		return
+	}
+	m.checked = true
+	m.status = ""
+	m.changes = result.changes
+	m.visible = len(m.changes) != 0
+	m.detail = "La emisora recibirá los cambios indicados cuando pulses Aplicar."
+}
+
 var (
 	modulationDismiss = rl.NewRectangle(440, 585, 275, 48)
 	modulationApply   = rl.NewRectangle(860, 585, 300, 48)
@@ -59,7 +75,6 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 	switch a.settings.connection() {
 	case connectionLocal:
 		if a.ptt.Connected() {
-			link = connectionLocal
 			if session, ok := a.radio.session.(*civ.Session); ok {
 				link, exchange = session, session.Exchange
 			}
@@ -68,10 +83,11 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 		if client := a.radio.remoteIP; client != nil {
 			ip := client.Snapshot()
 			link, exchange, lan = client, client.ModulationExchange, !ip.USBBridge
-			powerPaused = ip.Connecting || ip.PowerPending || ip.Standby
+			powerPaused = powerPaused || ip.Connecting || ip.PowerPending || ip.Standby
 			ready = ready && ip.Ready && !powerPaused && !ip.Tuning && !ip.ChangingMode
 		}
 	}
+	powerPaused = powerPaused || !online
 	if link != m.link || powerPaused && !m.powerPaused {
 		if m.cancel != nil {
 			m.cancel()
@@ -79,24 +95,28 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 		*m = modulationSetup{link: link}
 	}
 	m.powerPaused = powerPaused
-	canReview := ready && !a.transmitting() && a.radio.swr.cancel == nil &&
+	canReview := ready && !a.transmitting() && a.openDeviceMenu < 0 && a.radio.swr.cancel == nil &&
 		a.presetOverwrite < 0 && !a.radio.confirmVFOEqualize
 	now := time.Now()
 	settled := m.settled(now, canReview)
-	if link != nil && !m.checked && m.done == nil && !powerPaused {
+	if !canReview && m.done != nil && !m.applying {
+		m.cancel()
+		m.done, m.cancel = nil, nil
+		m.nextRead = time.Time{}
+	}
+	if link != nil && !m.checked && !m.applying {
 		switch {
-		case exchange == nil:
-			m.checked, m.visible = true, true
-			m.detail = "Activa CI-V o revisa DATA OFF MOD, DATA MOD y USB MOD Level en la emisora."
-		case settled:
-			m.exchange, m.lan = exchange, lan
-			if !a.settings.isRemote() && !isConfiguredRadioOutput(deviceName(a.txView.outputs, a.txView.outIndex), a.settings.Output) {
-				m.checked, m.visible = true, true
-				m.detail = "No se ha identificado la salida USB de la emisora. Selecciónala en Audio → TX y vuelve a conectar para comprobar MOD Input."
-			} else {
-				m.attempts++
-				m.start(false)
+		case !online || powerPaused:
+			m.status = "Esperando respuesta de la emisora"
+		case settled && m.done == nil && !now.Before(m.nextRead):
+			m.nextRead = now.Add(modulationRetryDelay)
+			if a.settings.connection() == connectionLocal && !a.prepareModulationUSB() {
+				m.status = "Esperando la salida USB de la emisora en Audio TX"
+				break
 			}
+			m.exchange, m.lan = exchange, lan
+			m.status = "Comprobando la modulación TX"
+			m.start(false)
 		}
 	}
 	var completed <-chan modulationResult
@@ -116,18 +136,7 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 				m.detail = result.err.Error()
 			}
 		} else {
-			if result.err != nil && m.attempts < modulationReadAttempts {
-				m.readySince = now
-				return false
-			}
-			m.checked = true
-			m.changes = result.changes
-			m.visible = len(m.changes) != 0 || result.err != nil
-			m.detail = "La emisora recibirá los cambios indicados cuando pulses Aplicar."
-			if result.err != nil {
-				m.detail = result.err.Error()
-				m.exchange = nil
-			}
+			m.finishRead(result, now)
 		}
 	default:
 	}
@@ -145,6 +154,64 @@ func (a *app) updateModulationSetup(mouse rl.Vector2) bool {
 	}
 	// Preserve Escape's normal TX-stop behavior if transmission is already active.
 	return !rl.IsKeyPressed(rl.KeyEscape) || !a.transmitting()
+}
+
+func modulationUSBOutput(outputs []audioio.Device, saved string) int {
+	match := -1
+	for index, output := range outputs {
+		if saved != "" {
+			if strings.EqualFold(output.Name, saved) && isConfiguredRadioOutput(output.Name, saved) {
+				return index
+			}
+		} else if isRadioUSBCodec(output.Name) {
+			if match >= 0 {
+				return -1
+			}
+			match = index
+		}
+	}
+	return match
+}
+
+func (a *app) prepareModulationUSB() bool {
+	if a.mode == "tx" {
+		a.txView = a.snapshotView()
+	}
+	view := &a.txView
+	if view.engine == nil {
+		return false
+	}
+	selected := deviceName(view.outputs, view.outIndex)
+	input := deviceName(view.inputs, view.inIndex)
+	if err := view.engine.RefreshDeviceList(); err != nil {
+		return false
+	}
+	view.inputs, view.outputs = view.engine.Inputs(), view.engine.Outputs()
+	if input == "No devices" {
+		input = a.settings.Input
+	}
+	view.inIndex = namedDevice(view.inputs, input)
+	view.outIndex = modulationUSBOutput(view.outputs, a.settings.Output)
+	if view.outIndex < 0 {
+		for i, output := range view.outputs {
+			if output.Name == selected {
+				view.outIndex = i
+				break
+			}
+		}
+	}
+	if a.mode == "tx" {
+		a.inputs, a.outputs = view.inputs, view.outputs
+		a.inIndex, a.outIndex = view.inIndex, view.outIndex
+	}
+	output := deviceName(view.outputs, view.outIndex)
+	if !isConfiguredRadioOutput(output, a.settings.Output) {
+		return false
+	}
+	if output == selected && input == deviceName(view.inputs, view.inIndex) && view.engine.Status().Running {
+		return true
+	}
+	return a.startLocalTXAudio(view.engine, view.outputs, view.inIndex, view.outIndex) == nil
 }
 
 func (m *modulationSetup) start(apply bool) {

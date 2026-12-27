@@ -386,6 +386,7 @@ type app struct {
 	voiceOriginalPreview    bool
 	rxWDSP                  *wdsp.Chain
 	localRXAudio            connectedRXAudio
+	radioAudioLinked        bool
 	mobile                  mobileMic
 	signalTab               string
 	signalSelected          int
@@ -491,12 +492,6 @@ func main() {
 	if !a.rxView.gainEnabled {
 		rxEffective.OutputGainDB = 0
 	}
-	if a.settings.RXWDSP.Engine == wdsp.EngineWDSP {
-		// WDSP owns RX noise reduction from the first audio block. Without this,
-		// RX starts with both reducers active. This also keeps BYPASS truly dry:
-		// disabling WDSP must never reveal the classic reducer underneath it.
-		rxEffective.NoiseEnabled = false
-	}
 	rxProcessor.Configure(rxEffective)
 	if a.mobile.server != nil && !a.settings.isRemote() && a.mobileTXRouteConfigured() {
 		a.reconnectAudio()
@@ -510,19 +505,9 @@ func main() {
 	if a.settings.isRemote() {
 		a.refreshRemoteMonitor()
 	}
-	if !a.settings.isRemote() && a.settings.RXInput != "" && (a.settings.RXOutput != "" || a.settings.MobileRXOutput) {
-		if err := a.startRXMonitor(); err != nil {
-			a.message = "RX monitor: " + err.Error()
-		}
-	}
 	if monitorErr != nil {
 		a.settings.MonitorEnabled = false
 		a.message = "TX monitor unavailable: " + monitorErr.Error()
-	} else if !a.settings.isRemote() && a.settings.MonitorEnabled {
-		if err := a.startOutputMonitor(); err != nil {
-			a.settings.MonitorEnabled = false
-			a.message = "TX monitor: " + err.Error()
-		}
 	}
 	defer a.save()
 
@@ -605,13 +590,10 @@ func (a *app) refreshDevices() {
 	if a.settings.isRemote() {
 		return
 	}
-	if (len(a.inputs) > 0 || a.settings.MobileTXInput || a.settings.WindowsTXOutput != "") && len(a.outputs) > 0 {
-		a.prepareTXPlayback()
-		if err := a.startAudioRoute(); err != nil {
-			a.message, a.radioState = err.Error(), stateError
-		}
-	} else {
-		a.radioState = stateError
+	if a.settings.Output != "" && deviceName(a.outputs, a.outIndex) != a.settings.Output &&
+		isConfiguredRadioOutput(a.settings.Output, a.settings.Output) {
+		a.outIndex = -1
+		return
 	}
 }
 
@@ -659,6 +641,9 @@ func (a *app) switchMode(mode string) {
 }
 
 func (a *app) startRXMonitor() error {
+	if !a.radioAudioLinked {
+		return nil
+	}
 	if a.rxView.engine == nil {
 		return fmt.Errorf("RX engine unavailable")
 	}
@@ -681,6 +666,9 @@ func (a *app) stopRXMonitor() {
 }
 
 func (a *app) startOutputMonitor() error {
+	if !a.radioAudioLinked {
+		return fmt.Errorf("conecta la emisora para activar MON")
+	}
 	if a.settings.WindowsTXOutput != "" {
 		return fmt.Errorf("MON no está disponible con Audio de Windows")
 	}
@@ -725,12 +713,20 @@ func (a *app) toggleOutputMonitor() {
 
 func (a *app) reconnectAudio() {
 	defer a.save()
+	if a.mode == "rx" {
+		a.rxView = a.snapshotView()
+	} else {
+		a.txView = a.snapshotView()
+	}
+	if !a.radioAudioLinked {
+		a.message = "Ruta de audio guardada · esperando conexión con la emisora"
+		return
+	}
 	if err := a.startAudioRoute(); err != nil {
 		a.message, a.radioState = err.Error(), stateError
 		return
 	}
 	if a.mode == "rx" {
-		a.rxView = a.snapshotView()
 		if a.settings.MonitorEnabled {
 			if err := a.startOutputMonitor(); err != nil {
 				a.settings.MonitorEnabled = false
@@ -739,24 +735,12 @@ func (a *app) reconnectAudio() {
 		}
 	} else {
 		a.settings.Output = deviceName(a.outputs, a.outIndex)
-		a.prepareTXPlayback()
-		a.txView = a.snapshotView()
 	}
 	a.message = "Audio connected"
 	if a.mode == "rx" {
 		a.radioState = stateRX
 	} else {
 		a.radioState = stateTXReady
-	}
-}
-
-func (a *app) prepareTXPlayback() {
-	if a.mode != "tx" || a.outIndex < 0 || a.outIndex >= len(a.outputs) {
-		return
-	}
-	name := a.outputs[a.outIndex].Name
-	if isConfiguredRadioOutput(name, a.settings.Output) {
-		_ = audioio.PreparePlaybackEndpoint(name)
 	}
 }
 
@@ -769,6 +753,10 @@ func (a *app) connectPTT() {
 }
 
 func (a *app) openRadioPort(port string, forceCIV bool) bool {
+	if a.radioAudioLinked {
+		a.radioAudioLinked = false
+		a.stopRadioAudioRoutes()
+	}
 	a.radio.session = nil
 	a.radio.initialVFOPending = false
 	if err := a.ptt.Connect(port, ptt.DTR); err != nil {
@@ -815,6 +803,18 @@ func (a *app) setTX(enabled bool) bool {
 }
 
 func (a *app) setLocalTX(enabled bool) bool {
+	if enabled && !a.radioAudioLinked {
+		a.message = "Conecta la emisora antes de transmitir"
+		return false
+	}
+	if enabled && a.txView.outIndex < 0 {
+		a.message = "Salida de audio TX no disponible"
+		return false
+	}
+	if enabled && (a.txView.engine == nil || !a.txView.engine.Status().Running) {
+		a.message = "Salida de audio TX no disponible"
+		return false
+	}
 	if enabled && a.settings.WindowsTXOutput != "" && a.closeWindowsCapture == nil {
 		a.message = "Audio de Windows no está disponible"
 		return false
@@ -919,7 +919,7 @@ func (a *app) update(mouse rl.Vector2) {
 			a.message = message
 		}
 	}
-	a.localRXAudio.enabled.Store(!a.settings.isRemote() && !a.ptt.TX() && radioRXAudioReady(state))
+	a.updateRadioAudioLink(state)
 	a.updateRemoteTX()
 	now := time.Now()
 	if a.radio.swr.cancel == nil && a.ptt.TX() && !a.txSince.IsZero() && now.Sub(a.txSince) >= maxTXDuration {
@@ -1139,7 +1139,7 @@ func (a *app) updateDefaultRXOutput() {
 	a.defaultOutputName = outputs[outIndex].Name
 	a.lastDefaultEndpointName = name
 	a.settings.RXOutput = a.defaultOutputName
-	if a.settings.MonitorEnabled {
+	if a.radioAudioLinked && a.settings.MonitorEnabled {
 		if err := a.startOutputMonitor(); err != nil {
 			a.settings.MonitorEnabled = false
 			a.message = "RX output changed, but MON failed: " + err.Error()
@@ -1447,7 +1447,6 @@ func (a *app) updateWDSPControls(mouse rl.Vector2) {
 	}
 	if clicked(mouse, wdspClassicRectangle()) {
 		config.Enabled, config.Engine = true, wdsp.EngineClassic
-		a.config.NoiseEnabled = true
 		changed = true
 	}
 	if clicked(mouse, wdspEngineRectangle()) {
@@ -1496,7 +1495,7 @@ func (a *app) updateWDSPControls(mouse rl.Vector2) {
 		}
 	}
 	if changed {
-		a.settings.RXWDSP = config.Normalized()
+		a.setRXNoiseConfig(config)
 		a.applyDSPAndSave()
 	}
 }
@@ -1504,9 +1503,15 @@ func (a *app) updateWDSPControls(mouse rl.Vector2) {
 func (a *app) toggleRXNoiseBypass() {
 	config := a.settings.RXWDSP.Normalized()
 	config.Enabled = !config.Enabled
+	a.setRXNoiseConfig(config)
+}
+
+func (a *app) setRXNoiseConfig(config wdsp.Config) {
+	config = config.Normalized()
 	a.settings.RXWDSP = config
 	if config.Engine == wdsp.EngineClassic {
 		a.config.NoiseEnabled = config.Enabled
+		a.config.NoiseStrength = config.Reduction
 	}
 }
 
@@ -1626,10 +1631,15 @@ func (a *app) storeGlobalPreset(index int, name string) {
 	if name == "" {
 		name = fmt.Sprintf("PRESET %d", index+1)
 	}
+	rxConfig := a.rxView.config
+	if a.settings.RXWDSP.Engine == wdsp.EngineClassic {
+		rxConfig.NoiseEnabled = a.settings.RXWDSP.Enabled
+		rxConfig.NoiseStrength = a.settings.RXWDSP.Reduction
+	}
 	a.settings.GlobalPresets[index] = globalPreset{
 		Saved: true, Name: name,
 		TXConfig: a.txView.config, TXFilters: a.txView.filtersEnabled, TXGain: a.txView.gainEnabled,
-		RXConfig: a.rxView.config, RXFilters: a.rxView.filtersEnabled, RXGain: a.rxView.gainEnabled,
+		RXConfig: rxConfig, RXFilters: a.rxView.filtersEnabled, RXGain: a.rxView.gainEnabled,
 		RXEmphasis: a.settings.RXEmphasis, RXEmphasisMode: a.settings.RXEmphasisMode, RXEmphasisMix: a.settings.RXEmphasisMix,
 		TestToneHz: a.settings.TestToneHz, TXFadeEnabled: a.settings.TXFadeEnabled, TXFadeMS: a.settings.TXFadeMS,
 	}
@@ -1649,6 +1659,10 @@ func (a *app) loadGlobalPreset(index int) {
 	a.storeActiveView()
 	a.txView.config, a.txView.filtersEnabled, a.txView.gainEnabled = preset.TXConfig, preset.TXFilters, preset.TXGain
 	a.rxView.config, a.rxView.filtersEnabled, a.rxView.gainEnabled = preset.RXConfig, preset.RXFilters, preset.RXGain
+	if a.settings.RXWDSP.Engine == wdsp.EngineClassic {
+		a.settings.RXWDSP.Enabled = preset.RXConfig.NoiseEnabled
+		a.settings.RXWDSP.Reduction = preset.RXConfig.NoiseStrength
+	}
 	a.settings.RXEmphasis, a.settings.RXEmphasisMode, a.settings.RXEmphasisMix = preset.RXEmphasis, preset.RXEmphasisMode, preset.RXEmphasisMix
 	a.settings.TestToneHz, a.settings.TXFadeEnabled, a.settings.TXFadeMS = preset.TestToneHz, preset.TXFadeEnabled, preset.TXFadeMS
 	a.txSignal.frequencyHz.Store(int64(math.Round(a.settings.TestToneHz)))
@@ -1839,10 +1853,7 @@ func (a *app) toggleActiveSection() {
 		}
 	case 3:
 		if a.mode == "rx" {
-			a.settings.RXWDSP.Enabled = !a.settings.RXWDSP.Enabled
-			if a.settings.RXWDSP.Engine == wdsp.EngineClassic {
-				a.config.NoiseEnabled = a.settings.RXWDSP.Enabled
-			}
+			a.toggleRXNoiseBypass()
 		} else {
 			a.config.NoiseEnabled = !a.config.NoiseEnabled
 		}
@@ -1891,12 +1902,6 @@ func (a *app) applyDSP() {
 	}
 	if !a.settings.GainEnabled {
 		effective.OutputGainDB = 0
-	}
-	if a.mode == "rx" && a.settings.RXWDSP.Engine == wdsp.EngineWDSP {
-		// Running two spectral reducers in series damages weak speech. WDSP owns
-		// noise reduction while the rest of IC-DSP remains in the RX chain. Keep
-		// classic NR off during WDSP bypass as well, so BYPASS is genuinely dry.
-		effective.NoiseEnabled = false
 	}
 	if a.mode == "tx" && effective.OutputGainDB+effective.TXPresenceDB > 18 {
 		effective.TXPresenceDB = max(0, 18-effective.OutputGainDB)
@@ -2716,7 +2721,14 @@ func (a *app) drawWDSPNoiseReduction() {
 	statusLabel, statusColor := "WDSP · NOT FOUND", rl.NewColor(145, 35, 42, 255)
 	if a.rxWDSP != nil {
 		status := a.rxWDSP.Status()
-		if status.Available {
+		switch {
+		case !config.Enabled:
+			statusLabel, statusColor = "BYPASS", dspColor.muted
+		case config.Engine == wdsp.EngineClassic:
+			statusLabel, statusColor = "CLASSIC", rl.NewColor(18, 112, 67, 255)
+		case !status.Available:
+			statusLabel, statusColor = "WDSP → CLASSIC", color.amber
+		default:
 			statusLabel, statusColor = "WDSP "+status.Version+" · READY", rl.NewColor(18, 112, 67, 255)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/LuislopezMartinez/IC-DSP/audio-processing-core/audioio"
 	"github.com/LuislopezMartinez/IC-RADIO/internal/remote"
 )
 
@@ -46,10 +47,10 @@ func (a *app) stopLocalWindowsAudio() {
 	}
 }
 
-func (a *app) startLocalWindowsAudio() error {
-	a.engine.Stop()
+func (a *app) startLocalWindowsAudio(engine *audioio.Engine, output string, outIndex int) error {
+	engine.Stop()
 	name := a.settings.WindowsTXOutput
-	if name == deviceName(a.outputs, a.outIndex) || isRadioUSBCodec(name) {
+	if name == output || isRadioUSBCodec(name) {
 		return fmt.Errorf("elige una salida de Windows distinta de la salida a radio")
 	}
 	buffer := &windowsAudioBuffer{samples: make([]float32, 0, remote.AudioSampleRate/10)}
@@ -57,7 +58,7 @@ func (a *app) startLocalWindowsAudio() error {
 	if err != nil {
 		return err
 	}
-	if err := a.engine.StartPlayback(a.outIndex, buffer.read); err != nil {
+	if err := engine.StartPlayback(outIndex, buffer.read); err != nil {
 		closeCapture()
 		return err
 	}
